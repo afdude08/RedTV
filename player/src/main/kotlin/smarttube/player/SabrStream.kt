@@ -24,11 +24,14 @@ class SabrStream(
     private val session = SabrSession(formatInfo)
     val durationMs: Long = session.manifest.durationMs
 
-    /** Video heights on offer, best first. Above 1080p YouTube only has VP9/AV1. */
-    val heights: List<Int> = session.formats(C.TRACK_TYPE_VIDEO).map { it.height }.filter { it > 0 }.distinct().sortedDescending()
+    /** Video qualities this video has (1080, 720, ...), best first. Above 1080p YouTube only has VP9/AV1. */
+    val qualities: List<Int> = session.qualities()
 
     val video: Format = session.pickVideo(maxHeight, if (maxHeight <= 1080) "avc1" else "vp9")
         ?: throw IllegalStateException("No video format")
+
+    /** The quality actually playing (at most maxHeight, unless the video has nothing that low). */
+    val quality: Int = SabrSession.quality(video)
     val audio: Format = session.pickAudio() ?: throw IllegalStateException("No audio format")
 
     private val videoPipe = TrackPipe()
@@ -80,7 +83,7 @@ class SabrStream(
     }
 
     val description: String
-        get() = "${video.height}p${video.frameRate.toInt().takeIf { it > 0 } ?: ""} ${video.codecs?.substringBefore('.')} + " +
+        get() = "${quality}p${video.frameRate.toInt().takeIf { it > 0 } ?: ""} ${video.codecs?.substringBefore('.')} + " +
             "${audio.codecs} ${audio.bitrate / 1000} kbps"
 
     /** How far both tracks are downloaded, in the video's time. */

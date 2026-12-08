@@ -117,14 +117,16 @@ private fun Controls() {
 @Composable
 private fun QualityMenu() {
     var open by remember { mutableStateOf(false) }
+    if (Player.playingQuality == 0) return // still loading: nothing to choose from yet
     Box {
         TextButton(onClick = { open = true }) {
-            Text("${Player.maxHeight}p", color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text("${Player.playingQuality}p", color = Color.White, fontWeight = FontWeight.SemiBold)
         }
+        // Only the qualities this video has
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            Player.heights.forEach { h ->
+            Player.qualities.forEach { h ->
                 DropdownMenuItem(
-                    text = { Text("${h}p" + if (h == Player.maxHeight) "  ✓" else "") },
+                    text = { Text("${h}p" + if (h == Player.playingQuality) "  ✓" else "") },
                     onClick = { open = false; Player.setQuality(h) },
                 )
             }

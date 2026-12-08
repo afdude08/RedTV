@@ -40,8 +40,13 @@ object Player {
         private set
     var bufferedMs by mutableLongStateOf(0L)
         private set
-    var heights by mutableStateOf(listOf<Int>())
+    /** The qualities this video has (1080, 720, ...), best first; empty until it loads. */
+    var qualities by mutableStateOf(listOf<Int>())
         private set
+    /** The quality playing now (0 while loading). */
+    var playingQuality by mutableIntStateOf(0)
+        private set
+    /** The best quality wanted (the last one picked); kept from video to video. */
     var maxHeight by mutableIntStateOf(1080)
         private set
     var description by mutableStateOf("")
@@ -169,7 +174,7 @@ object Player {
         status = "Loading..."
         playing = false; ended = false
         positionMs = 0; durationMs = media.durationMs; bufferedMs = 0
-        description = ""
+        description = ""; qualities = emptyList(); playingQuality = 0
         worker.execute {
             if (gen != generation) return@execute
             stopStream()
@@ -205,7 +210,8 @@ object Player {
         offsetMs = ms
         positionMs = ms
         durationMs = s.durationMs
-        heights = s.heights.filter { it >= 144 }
+        qualities = s.qualities.filter { it >= 144 }
+        playingQuality = s.quality
         description = s.description
         ended = false
         // The video panel may only just have been shown: mpv needs its native window
@@ -243,7 +249,7 @@ object Player {
     }
 
     fun setQuality(height: Int) {
-        if (height == maxHeight) return
+        if (height == playingQuality) return
         maxHeight = height
         seekTo(positionMs)
     }

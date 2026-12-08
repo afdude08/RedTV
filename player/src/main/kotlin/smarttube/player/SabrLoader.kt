@@ -29,11 +29,36 @@ class SabrSession(formatInfo: MediaItemFormatInfo) {
         manifest.getPeriod(0).adaptationSets.filter { it.type == trackType }
             .flatMap { set -> set.representations.map { it.format } }
 
-    /** Best video up to [maxHeight]; [preferCodec] e.g. "avc1" or "vp9" when available. */
-    fun pickVideo(maxHeight: Int, preferCodec: String? = null): Format? {
-        val fits = formats(C.TRACK_TYPE_VIDEO).filter { it.height in 1..maxHeight }
+    /** The video qualities this video has (1080, 720, ...), best first. */
+    fun qualities(): List<Int> =
+        formats(C.TRACK_TYPE_VIDEO).map { quality(it) }.filter { it > 0 }.distinct().sortedDescending()
+
+    /** Best video up to quality [maxQuality]; [preferCodec] e.g. "avc1" or "vp9" when available. */
+    fun pickVideo(maxQuality: Int, preferCodec: String? = null): Format? {
+        val all = formats(C.TRACK_TYPE_VIDEO).filter { quality(it) > 0 }
+        // Nothing that small (e.g. a 144p limit on a 360p-only video): the lowest there is
+        val fits = all.filter { quality(it) <= maxQuality }.ifEmpty { all.filter { quality(it) == all.minOf(::quality) } }
         val preferred = preferCodec?.let { c -> fits.filter { it.codecs?.startsWith(c) == true } }?.takeIf { it.isNotEmpty() }
-        return (preferred ?: fits).maxWithOrNull(compareBy<Format>({ it.height }, { it.frameRate }, { it.bitrate }))
+        return (preferred ?: fits).maxWithOrNull(compareBy<Format>({ quality(it) }, { it.frameRate }, { it.bitrate }))
+    }
+
+    companion object {
+        private val TIERS = listOf(144, 240, 360, 480, 720, 1080, 1440, 2160, 4320)
+
+        /**
+         * The quality YouTube would call a video format: from its shorter side, or from its longer side for very
+         * wide/tall pictures (1920x800 is 1080p, a 1080x1920 vertical video is 1080p), on the usual steps.
+         */
+        fun quality(f: Format): Int =
+            if (f.width <= 0 || f.height <= 0) f.height.coerceAtLeast(0) else quality(f.width, f.height)
+
+        /** The same for a picture or screen of [width] x [height] pixels. */
+        fun quality(width: Int, height: Int): Int {
+            val short = minOf(width, height)
+            val long = maxOf(width, height)
+            val q = maxOf(short, long * 9 / 16)
+            return TIERS.firstOrNull { q <= it * 21 / 20 } ?: q
+        }
     }
 
     /** Best audio, preferring the original track (not a dubbed or speech-boosted copy). */
