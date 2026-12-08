@@ -5,32 +5,32 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import windows.cdp.EdgeBrowser;
+import windows.cdp.CdpBackend;
+import windows.webview.WebView2Backend;
+import windows.webview.WebView2Host;
+import windows.webview.WebViewBackend;
 
 /**
- * Android's WebView on Windows: a tab of a hidden Microsoft Edge (see {@link EdgeBrowser}).
+ * Android's WebView on Windows. Backed by a genuine embedded Microsoft Edge WebView2 when the
+ * SmartTubeWebView2Host helper is available, otherwise by a tab of a hidden headless Edge.
  * Covers what SmartTube's BotGuard/PoToken generators use: loadDataWithBaseURL, evaluateJavascript,
- * addJavascriptInterface, console messages and renderer crashes.
+ * addJavascriptInterface, console errors and renderer crashes.
  */
 public class WebView {
     private static final String TAG = "WebView";
-    private static final String BRIDGE = "__smarttubeBridge";
-    private static final Gson GSON = new Gson();
+    private static volatile boolean loggedBackend;
     /** @JavascriptInterface methods run off the main thread, as on Android ("JavaBridge" thread). */
     private static final ExecutorService JAVA_BRIDGE = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "JavaBridge");
@@ -41,38 +41,36 @@ public class WebView {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final WebSettings settings = new WebSettings(this);
     private final Map<String, Object> jsInterfaces = new ConcurrentHashMap<>();
-    private final EdgeBrowser browser;
-    private final String targetId;
-    private final String sessionId;
+    private final WebViewBackend backend;
     private volatile WebChromeClient chromeClient;
     private volatile WebViewClient viewClient;
-    private volatile String pendingUrl;
-    private volatile String pendingHtml;
+    private volatile String currentUrl;
     private volatile boolean destroyed;
 
     public WebView(Context context) {
+        WebViewBackend.Listener listener = new WebViewBackend.Listener() {
+            @Override public void onBridge(String payload) { WebView.this.onBridge(payload); }
+            @Override public void onConsole(ConsoleMessage message) { deliverConsole(message); }
+            @Override public void onLoaded() { onPageLoaded(); }
+            @Override public void onCrashed() { onRendererCrashed(); }
+        };
         try {
-            browser = EdgeBrowser.get();
-        } catch (java.io.IOException e) {
+            WebViewBackend b = null;
+            if (WebView2Host.findExe() != null) {
+                try {
+                    b = new WebView2Backend(listener);
+                } catch (IOException | RuntimeException e) {
+                    Log.w(TAG, "WebView2 unavailable, using headless Edge: " + e.getMessage());
+                }
+            }
+            backend = b != null ? b : new CdpBackend(listener);
+        } catch (IOException e) {
             throw new IllegalStateException("WebView unavailable: " + e.getMessage(), e);
         }
-        String[] ids = browser.newTab(this::onEvent);
-        targetId = ids[0];
-        sessionId = ids[1];
-        browser.call(sessionId, "Runtime.enable", null);
-        browser.call(sessionId, "Page.enable", null);
-        browser.call(sessionId, "Inspector.enable", null);
-        JsonObject bind = new JsonObject();
-        bind.addProperty("name", BRIDGE);
-        browser.call(sessionId, "Runtime.addBinding", bind);
-        JsonObject fetch = new JsonObject();
-        JsonArray patterns = new JsonArray();
-        JsonObject all = new JsonObject();
-        all.addProperty("urlPattern", "*");
-        all.addProperty("requestStage", "Request");
-        patterns.add(all);
-        fetch.add("patterns", patterns);
-        browser.call(sessionId, "Fetch.enable", fetch);
+        if (!loggedBackend) {
+            loggedBackend = true;
+            Log.i(TAG, "Using " + (backend instanceof WebView2Backend ? "Microsoft Edge WebView2" : "headless Edge (DevTools)"));
+        }
     }
 
     public WebSettings getSettings() { return settings; }
@@ -82,30 +80,22 @@ public class WebView {
     public WebViewClient getWebViewClient() { return viewClient; }
 
     void applyUserAgent(String ua) {
-        if (ua == null || destroyed) return;
-        JsonObject p = new JsonObject();
-        p.addProperty("userAgent", ua);
-        browser.send(sessionId, "Emulation.setUserAgentOverride", p);
+        if (ua != null && !destroyed) backend.setUserAgent(ua);
     }
 
     public void addJavascriptInterface(Object object, String name) {
         jsInterfaces.put(name, object);
-        String script = interfaceScript(object, name);
-        JsonObject p = new JsonObject();
-        p.addProperty("source", script);
-        browser.send(sessionId, "Page.addScriptToEvaluateOnNewDocument", p);
-        evaluate(script, null);
+        if (!destroyed) backend.addScript(interfaceScript(object, name));
     }
 
     public void removeJavascriptInterface(String name) { jsInterfaces.remove(name); }
 
-    private static String interfaceScript(Object object, String name) {
+    private String interfaceScript(Object object, String name) {
         StringBuilder sb = new StringBuilder("(function(){var o={};");
         for (Method m : object.getClass().getMethods()) {
             if (!m.isAnnotationPresent(JavascriptInterface.class)) continue;
-            sb.append("o['").append(m.getName()).append("']=function(){")
-              .append(BRIDGE).append("(JSON.stringify({o:'").append(name).append("',m:'").append(m.getName())
-              .append("',a:Array.prototype.slice.call(arguments)}));};");
+            String payload = "JSON.stringify({o:'" + name + "',m:'" + m.getName() + "',a:Array.prototype.slice.call(arguments)})";
+            sb.append("o['").append(m.getName()).append("']=function(){").append(backend.bridgeCall(payload)).append(";};");
         }
         sb.append("window['").append(name).append("']=o;})();");
         return sb.toString();
@@ -115,9 +105,8 @@ public class WebView {
     public void loadDataWithBaseURL(String baseUrl, String data, String mimeType, String encoding, String historyUrl) {
         String url = baseUrl == null || baseUrl.isEmpty() ? "about:blank" : baseUrl;
         if (url.matches("https?://[^/]+")) url += "/";
-        pendingUrl = url;
-        pendingHtml = data;
-        navigate(url);
+        currentUrl = url;
+        if (!destroyed) backend.loadHtml(url, data, settings.getBlockNetworkLoads());
     }
 
     public void loadData(String data, String mimeType, String encoding) {
@@ -125,86 +114,27 @@ public class WebView {
     }
 
     public void loadUrl(String url) {
-        if (url.startsWith("javascript:")) { evaluate(url.substring("javascript:".length()), null); return; }
-        pendingUrl = null;
-        pendingHtml = null;
-        navigate(url);
-    }
-
-    private void navigate(String url) {
-        if (destroyed) return;
-        JsonObject p = new JsonObject();
-        p.addProperty("url", url);
-        browser.send(sessionId, "Page.navigate", p);
+        if (url.startsWith("javascript:")) { evaluateJavascript(url.substring("javascript:".length()), null); return; }
+        currentUrl = url;
+        if (!destroyed) backend.navigate(url);
     }
 
     public void evaluateJavascript(String script, ValueCallback<String> resultCallback) {
-        evaluate(script, resultCallback);
-    }
-
-    private void evaluate(String script, ValueCallback<String> callback) {
         if (destroyed) return;
-        JsonObject p = new JsonObject();
-        p.addProperty("expression", script);
-        p.addProperty("returnByValue", true);
-        browser.send(sessionId, "Runtime.evaluate", p).whenComplete((res, err) -> {
-            if (callback == null) return;
-            String json = "null";
-            if (res != null && res.has("result")) {
-                JsonObject r = res.getAsJsonObject("result");
-                JsonElement v = r.has("value") ? r.get("value") : JsonNull.INSTANCE;
-                json = GSON.toJson(v);
-            }
-            String result = json;
-            mainHandler.post(() -> callback.onReceiveValue(result));
+        backend.evaluate(script).whenComplete((json, err) -> {
+            if (resultCallback == null) return;
+            String result = json == null ? "null" : json;
+            mainHandler.post(() -> resultCallback.onReceiveValue(result));
         });
     }
 
-    private void onEvent(JsonObject msg) {
-        String method = msg.has("method") ? msg.get("method").getAsString() : "";
-        JsonObject params = msg.has("params") ? msg.getAsJsonObject("params") : new JsonObject();
-        switch (method) {
-            case "Fetch.requestPaused": onRequestPaused(params); break;
-            case "Runtime.bindingCalled": onBindingCalled(params); break;
-            case "Runtime.consoleAPICalled": onConsole(params); break;
-            case "Runtime.exceptionThrown": onException(params); break;
-            case "Inspector.targetCrashed": onCrashed(); break;
-            case "Page.loadEventFired": {
-                WebViewClient c = viewClient;
-                if (c != null) mainHandler.post(() -> c.onPageFinished(this, pendingUrl));
-                break;
-            }
-            default: break;
-        }
+    private void onPageLoaded() {
+        WebViewClient c = viewClient;
+        if (c != null) mainHandler.post(() -> c.onPageFinished(this, currentUrl));
     }
 
-    private void onRequestPaused(JsonObject params) {
-        String requestId = params.get("requestId").getAsString();
-        String url = params.getAsJsonObject("request").get("url").getAsString();
-        JsonObject p = new JsonObject();
-        p.addProperty("requestId", requestId);
-        String html = pendingHtml;
-        if (html != null && url.equals(pendingUrl)) {
-            p.addProperty("responseCode", 200);
-            JsonArray headers = new JsonArray();
-            JsonObject ct = new JsonObject();
-            ct.addProperty("name", "Content-Type");
-            ct.addProperty("value", "text/html; charset=utf-8");
-            headers.add(ct);
-            p.add("responseHeaders", headers);
-            p.addProperty("body", Base64.getEncoder().encodeToString(html.getBytes(StandardCharsets.UTF_8)));
-            browser.send(sessionId, "Fetch.fulfillRequest", p);
-        } else if (settings.getBlockNetworkLoads()) {
-            p.addProperty("errorReason", "BlockedByClient");
-            browser.send(sessionId, "Fetch.failRequest", p);
-        } else {
-            browser.send(sessionId, "Fetch.continueRequest", p);
-        }
-    }
-
-    private void onBindingCalled(JsonObject params) {
-        if (!BRIDGE.equals(params.get("name").getAsString())) return;
-        JsonObject call = JsonParser.parseString(params.get("payload").getAsString()).getAsJsonObject();
+    private void onBridge(String payload) {
+        JsonObject call = JsonParser.parseString(payload).getAsJsonObject();
         Object target = jsInterfaces.get(call.get("o").getAsString());
         if (target == null) return;
         String methodName = call.get("m").getAsString();
@@ -240,38 +170,14 @@ public class WebView {
         return isNull ? null : v.toString();
     }
 
-    private void onConsole(JsonObject params) {
-        StringBuilder text = new StringBuilder();
-        for (JsonElement a : params.getAsJsonArray("args")) {
-            JsonObject arg = a.getAsJsonObject();
-            if (text.length() > 0) text.append(' ');
-            if (arg.has("value")) text.append(arg.get("value").isJsonPrimitive() ? arg.get("value").getAsString() : arg.get("value").toString());
-            else if (arg.has("description")) text.append(arg.get("description").getAsString());
-        }
-        String type = params.get("type").getAsString();
-        ConsoleMessage.MessageLevel level = "error".equals(type) ? ConsoleMessage.MessageLevel.ERROR
-                : "warning".equals(type) ? ConsoleMessage.MessageLevel.WARNING : ConsoleMessage.MessageLevel.LOG;
-        deliverConsole(new ConsoleMessage(text.toString(), "", 0, level));
-    }
-
-    private void onException(JsonObject params) {
-        JsonObject d = params.getAsJsonObject("exceptionDetails");
-        String text = d.has("text") ? d.get("text").getAsString() : "Uncaught";
-        String desc = d.has("exception") && d.getAsJsonObject("exception").has("description")
-                ? d.getAsJsonObject("exception").get("description").getAsString().split("\n")[0] : "";
-        String source = d.has("url") ? d.get("url").getAsString() : "";
-        int line = d.has("lineNumber") ? d.get("lineNumber").getAsInt() + 1 : 0;
-        deliverConsole(new ConsoleMessage((text + " " + desc).trim(), source, line, ConsoleMessage.MessageLevel.ERROR));
-    }
-
     private void deliverConsole(ConsoleMessage message) {
         Log.d(TAG, "console: " + message.message());
         WebChromeClient c = chromeClient;
         if (c != null) mainHandler.post(() -> c.onConsoleMessage(message));
     }
 
-    private void onCrashed() {
-        Log.e(TAG, "Edge tab crashed");
+    private void onRendererCrashed() {
+        Log.e(TAG, "WebView renderer crashed");
         WebViewClient c = viewClient;
         if (c != null) mainHandler.post(() -> c.onRenderProcessGone(this, new RenderProcessGoneDetail(true)));
     }
@@ -287,6 +193,6 @@ public class WebView {
         if (destroyed) return;
         destroyed = true;
         jsInterfaces.clear();
-        browser.closeTab(targetId, sessionId);
+        backend.destroy();
     }
 }

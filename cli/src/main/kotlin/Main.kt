@@ -19,6 +19,8 @@ import kotlin.system.exitProcess
  *   smarttube-cli formats <videoId>      resolve playable streams and check one downloads
  *   smarttube-cli play <videoId>         same, then play it with ffplay (DASH manifest)
  *   smarttube-cli sabr <videoId> [sec] [maxHeight]   fetch the first [sec] seconds over SABR into build/sabr-test
+ *   smarttube-cli signin                 sign in with a YouTube account (code at yt.be/activate)
+ *   smarttube-cli account / signout      show / remove the signed-in account
  *   smarttube-cli                        search "smarttube", then check the first result's streams
  */
 fun main(args: Array<String>) {
@@ -27,6 +29,7 @@ fun main(args: Array<String>) {
     println("SmartTube engine on Windows - data folder: ${Context.homeDir()}")
 
     val service = YouTubeServiceManager.instance()
+    awaitSavedAccount(service)
     val cmd = args.getOrNull(0) ?: "demo"
     val rest = args.drop(1).joinToString(" ")
 
@@ -35,6 +38,9 @@ fun main(args: Array<String>) {
         "formats" -> formats(service, rest, play = false)
         "play" -> formats(service, rest, play = true)
         "sabr" -> sabrTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 20, args.getOrNull(3)?.toIntOrNull() ?: 1080)
+        "signin" -> signIn(service)
+        "account" -> showAccount(service)
+        "signout" -> signOut(service)
         "demo" -> search(service, "smarttube")?.let { formats(service, it.videoId, play = false) } ?: false
         else -> { println("Unknown command: $cmd"); false }
     }
@@ -151,4 +157,49 @@ private fun sabrTest(service: com.liskovsoft.mediaserviceinterfaces.ServiceManag
     }
     println("   took ${"%.1f".format(took)}s; files: ${vFile.absolutePath}, ${aFile.absolutePath}")
     return loaders.all { it.error == null && it.bytesWritten > 0 }
+}
+
+private fun showAccount(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager): Boolean {
+    val signIn = service.signInService
+    val account = signIn.selectedAccount
+    if (account == null) println("\nNot signed in") else println("\nSigned in as: ${account.name ?: "?"} ${account.email ?: ""}".trimEnd())
+    return true
+}
+
+private fun signIn(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager): Boolean {
+    println("\n== Sign in")
+    try {
+        service.signInService.signInObserve().blockingForEach { code ->
+            println("   1. On your phone or computer, open:  https://yt.be/activate")
+            println("   2. Enter this code:  $code")
+            println("   3. Pick your Google account and allow access.")
+            println("   Waiting for you to finish (the code expires in a few minutes)...")
+        }
+    } catch (e: Exception) {
+        println("   FAILED: ${e.message}")
+        return false
+    }
+    // The account list is filled in after the token is saved
+    repeat(20) {
+        if (service.signInService.selectedAccount != null) return showAccount(service)
+        Thread.sleep(500)
+    }
+    println("   Signed in (account details not loaded yet)")
+    return true
+}
+
+private fun signOut(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager): Boolean {
+    val signIn = service.signInService
+    val accounts = signIn.accounts ?: emptyList()
+    accounts.forEach { signIn.removeAccount(it) }
+    println("\nSigned out (${accounts.size} account(s) removed from this PC)")
+    return true
+}
+
+/** The engine loads a saved account on a background thread at startup: wait for it, so requests go out signed in. */
+private fun awaitSavedAccount(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager) {
+    val saved = File(Context.homeDir(), "files/global_prefs/media_service_account_data")
+    if (!saved.isFile || saved.length() == 0L) return
+    val deadline = System.currentTimeMillis() + 10_000
+    while (service.signInService.selectedAccount == null && System.currentTimeMillis() < deadline) Thread.sleep(100)
 }

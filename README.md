@@ -15,15 +15,24 @@ Only the Android platform underneath is replaced, so engine fixes made for Andro
 | `player` | `SabrSession` / `SabrTrackLoader`: drives a SABR session with that code and writes each track's container bytes (init + media segments) to a stream. `SabrPlayer`: loaders -> `TrackPipe` -> `LocalStreamServer` (127.0.0.1) -> ffmpeg (joins video + audio, no re-encode) -> ffplay window. The desktop app will swap ffplay for embedded mpv. |
 | `cli` | Command-line tests: search, stream resolution, `sabr` download test. |
 
-`android-shim` also has an Edge-backed `android.webkit.WebView` (`windows/cdp/EdgeBrowser`): a tab of a hidden headless
-Microsoft Edge driven over the DevTools protocol, so the engine's PoToken generators run unchanged.
+`android-shim` also has an `android.webkit.WebView` for the engine's PoToken generators, which run unchanged:
+
+- **Microsoft Edge WebView2** (preferred): `webview2-host/` is a small C# helper (`SmartTubeWebView2Host.exe`) hosting
+  genuine embedded WebView2 views in a window that is never shown, with its own profile in `%APPDATA%\SmartTube\webview2`.
+  The Java side (`windows/webview/WebView2Backend`) drives it with JSON lines over stdin/stdout - no DevTools protocol,
+  no automation switches. It keeps its real Windows Edge user agent: the generators' Fire TV / macOS user-agent
+  overrides are ignored (opt back in with `-Dsmarttube.webview.userAgent=app`).
+- **Headless Edge** (fallback, `windows/cdp/CdpBackend`): a tab of a hidden headless Edge driven over the DevTools
+  protocol. Used when the helper isn't built, or with `-Dsmarttube.webview=edge`. BotGuard rates it untrusted.
 
 ## Build & run
 
-Requires JDK 21 and the Android SDK platform 35 jar (for compiling only; path override: `-PandroidJar=...`).
+Requires JDK 21, the .NET 10 SDK, the WebView2 runtime (part of Windows 11) and the Android SDK platform 35 jar
+(for compiling only; path override: `-PandroidJar=...`).
 
 ```
 git clone --recurse-submodules https://github.com/yuliskov/MediaServiceCore upstream/MediaServiceCore
+dotnet build -c Release webview2-host
 gradlew :cli:installDist
 cli\build\install\cli\bin\cli.bat                    # search "smarttube" + check first video's streams
 cli\build\install\cli\bin\cli.bat search lofi radio
@@ -45,11 +54,13 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
 - [x] SmartTube's ExoPlayer fork + SABR module compile for the desktop JVM, no source changes
 - [x] SABR session runs: 1080p60 H.264 + Opus downloaded and decoded (`cli sabr <videoId> [sec] [maxHeight]`)
 - [x] Engine's TV PoToken generator runs in the Edge-backed WebView (BotGuard, GenerateIT, token minted)
-- [ ] **Blocked:** BotGuard rates the headless-Edge run as untrusted (128-char tokens; trusted ones are <= 120), so the SABR
-      server stops after ~40-70 s with `PoToken error: PENDING`. Open question for the maintainer - see below.
+- [x] Full-length streaming with WebView2: tokens are 120 chars (trusted) and SABR keeps going past the old
+      ~70 s stop (tested to 197 s video / 750 s audio of an 862 s video, no `PoToken error: PENDING`).
+      Headless Edge gave 128-char (untrusted) tokens and stopped at ~40-70 s.
 - [x] Player window: 1080p60 + audio plays from SABR (`cli play <videoId>`); verified headless with `-Dsmarttube.record=out.mkv`
 - [ ] Seeking, pause/quality controls, embedded mpv instead of ffplay
-- [ ] Sign-in, desktop UI (Compose for Desktop), installer (jpackage)
+- [x] Sign-in with a Google account (`cli signin` / `account` / `signout`, TV device code at yt.be/activate)
+- [ ] Desktop UI (Compose for Desktop), installer (jpackage)
 
 ## Known small issues
 
