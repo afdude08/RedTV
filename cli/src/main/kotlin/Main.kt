@@ -18,6 +18,7 @@ import kotlin.system.exitProcess
  *   smarttube-cli search <words>         search YouTube, list results
  *   smarttube-cli formats <videoId>      resolve playable streams and check one downloads
  *   smarttube-cli play <videoId>         same, then play it with ffplay (DASH manifest)
+ *   smarttube-cli sabr <videoId> [sec] [maxHeight]   fetch the first [sec] seconds over SABR into build/sabr-test
  *   smarttube-cli                        search "smarttube", then check the first result's streams
  */
 fun main(args: Array<String>) {
@@ -33,6 +34,7 @@ fun main(args: Array<String>) {
         "search" -> search(service, rest.ifBlank { "smarttube" }) != null
         "formats" -> formats(service, rest, play = false)
         "play" -> formats(service, rest, play = true)
+        "sabr" -> sabrTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 20, args.getOrNull(3)?.toIntOrNull() ?: 1080)
         "demo" -> search(service, "smarttube")?.let { formats(service, it.videoId, play = false) } ?: false
         else -> { println("Unknown command: $cmd"); false }
     }
@@ -84,6 +86,12 @@ private fun formats(service: com.liskovsoft.mediaserviceinterfaces.ServiceManage
     val okStream = status == 200 || status == 206
     println("   Stream download check: HTTP $status ${if (okStream) "- OK, video bytes received" else "- BLOCKED"}")
 
+    if (play && info.containsSabrFormats()) {
+        val title = info.title ?: runCatching { service.mediaItemService.getMetadata(videoId)?.title }.getOrNull() ?: videoId
+        println("\n== Playing \"$title\" (close the window to stop)")
+        val record = System.getProperty("smarttube.record")?.let { File(it) }
+        return smarttube.player.SabrPlayer(info, title).play(recordTo = record)
+    }
     if (play && okStream) playWithFfplay(info)
     return okStream
 }
@@ -108,4 +116,39 @@ private fun playWithFfplay(info: com.liskovsoft.mediaserviceinterfaces.data.Medi
     ProcessBuilder("ffplay", "-hide_banner", "-loglevel", "error", "-window_title", info.title ?: "SmartTube",
         "-protocol_whitelist", "file,http,https,tcp,tls,crypto", input)
         .inheritIO().start().waitFor()
+}
+
+private fun sabrTest(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager, videoId: String, seconds: Int, maxHeight: Int): Boolean {
+    if (videoId.isBlank()) { println("Give a video id"); return false }
+    println("\n== SABR test for $videoId: first ${seconds}s, up to ${maxHeight}p")
+    val info = service.mediaItemService.getFormatInfo(videoId) ?: return false.also { println("   FAILED: no format info") }
+    if (!info.containsSabrFormats()) println("   (this video isn't SABR; trying anyway)")
+
+    val session = smarttube.player.SabrSession(info)
+    val video = session.pickVideo(maxHeight, "avc1") ?: return false.also { println("   FAILED: no video format") }
+    val audio = session.pickAudio() ?: return false.also { println("   FAILED: no audio format") }
+    println("   video: ${video.height}p${video.frameRate.toInt()} ${video.codecs} (${video.id})   audio: ${audio.codecs} ${audio.bitrate / 1000} kbps (${audio.id})")
+
+    val dir = File("build/sabr-test").apply { mkdirs() }
+    fun ext(f: com.google.android.exoplayer2.Format) = if (f.containerMimeType?.contains("webm") == true) "webm" else "mp4"
+    val vFile = File(dir, "video.${ext(video)}"); val aFile = File(dir, "audio.${ext(audio)}")
+    val loaders = listOf(
+        session.loader(com.google.android.exoplayer2.C.TRACK_TYPE_VIDEO, video, vFile.outputStream().buffered()),
+        session.loader(com.google.android.exoplayer2.C.TRACK_TYPE_AUDIO, audio, aFile.outputStream().buffered()),
+    )
+    val started = System.currentTimeMillis()
+    val threads = loaders.map { Thread(it, "sabr-" + it.format.id).apply { start() } }
+    while (threads.any { it.isAlive } && System.currentTimeMillis() - started < 120_000) {
+        Thread.sleep(500)
+        if (loaders.all { it.bufferedUntilMs >= seconds * 1000L || it.finished || it.error != null }) break
+    }
+    loaders.forEach { it.stop() }
+    threads.forEach { it.join(20_000) }
+
+    val took = (System.currentTimeMillis() - started) / 1000.0
+    loaders.forEach { l ->
+        println("   ${if (l.format.height > 0) "video" else "audio"}: ${l.bytesWritten / 1024} KB, up to ${l.bufferedUntilMs / 1000}s${l.error?.let { "  ERROR ${it.javaClass.simpleName}: ${it.message}" } ?: ""}")
+    }
+    println("   took ${"%.1f".format(took)}s; files: ${vFile.absolutePath}, ${aFile.absolutePath}")
+    return loaders.all { it.error == null && it.bytesWritten > 0 }
 }

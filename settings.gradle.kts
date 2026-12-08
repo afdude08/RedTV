@@ -7,4 +7,4 @@ dependencyResolutionManagement {
     repositories { mavenCentral(); google() }
 }
 
-include(":android-shim", ":engine", ":cli")
+include(":android-shim", ":engine", ":player-core", ":player", ":cli")

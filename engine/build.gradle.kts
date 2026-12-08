@@ -75,7 +75,8 @@ dependencies {
     api("com.squareup.okhttp3:okhttp-brotli:4.1.0")
     api("com.squareup.retrofit2:retrofit:2.5.0")
     api("com.squareup.retrofit2:converter-gson:2.5.0")
-    api("com.google.code.gson:gson:2.8.2")
+    // Newer than upstream's 2.8.2 (the Windows WebView uses JsonParser.parseString); backward compatible
+    api("com.google.code.gson:gson:2.14.0")
     api("com.jayway.jsonpath:json-path:2.4.0")
     api("io.reactivex.rxjava2:rxjava:2.2.21")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")

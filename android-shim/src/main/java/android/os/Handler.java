@@ -2,18 +2,13 @@ package android.os;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /** Runs posted work on one shared scheduler thread (the Windows "main" thread for engine callbacks). */
 public class Handler {
-    private static final ScheduledExecutorService EXEC = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "main");
-        t.setDaemon(true);
-        return t;
-    });
+    private static final ScheduledExecutorService EXEC = Looper.MAIN_EXECUTOR;
     private final Map<Runnable, ScheduledFuture<?>> pending = new ConcurrentHashMap<>();
 
     public Handler() { }

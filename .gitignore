@@ -4,3 +4,4 @@ upstream/
 *.iml
 .idea/
 local.properties
+.kotlin/

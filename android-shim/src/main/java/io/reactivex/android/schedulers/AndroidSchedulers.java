@@ -3,18 +3,13 @@ package io.reactivex.android.schedulers;
 import io.reactivex.Scheduler;
 import io.reactivex.schedulers.Schedulers;
 
-import java.util.concurrent.Executors;
 
 /**
  * Windows stand-in for RxAndroid. Android's "main thread" becomes one dedicated thread;
  * the desktop UI can swap in its own UI-thread scheduler with {@link #setMainThreadScheduler}.
  */
 public final class AndroidSchedulers {
-    private static volatile Scheduler sMain = Schedulers.from(Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "main");
-        t.setDaemon(true);
-        return t;
-    }));
+    private static volatile Scheduler sMain = Schedulers.from(android.os.Looper.mainExecutor());
 
     private AndroidSchedulers() { }
 
