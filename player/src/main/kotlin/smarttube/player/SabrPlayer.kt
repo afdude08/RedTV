@@ -14,6 +14,14 @@ import java.io.IOException
  * ffmpeg/ffplay must be on PATH. The desktop app will swap ffplay for an embedded mpv player and keep the rest.
  */
 class SabrPlayer(private val formatInfo: MediaItemFormatInfo, private val title: String) {
+    @Volatile private var window: Process? = null
+    @Volatile private var stopped = false
+
+    /** Closes the player window (from any thread); [play] then returns. */
+    fun stop() {
+        stopped = true
+        window?.destroy()
+    }
 
     /**
      * Plays until the window is closed (or the stream ends). Returns false if it couldn't start.
@@ -57,6 +65,8 @@ class SabrPlayer(private val formatInfo: MediaItemFormatInfo, private val title:
                 ffplay, "-hide_banner", "-loglevel", "error", "-autoexit",
                 "-window_title", "SmartTube - $title", "-x", "1280", "-y", "720", "-i", "pipe:0",
             ).redirectError(ProcessBuilder.Redirect.INHERIT).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+            this.window = window
+            if (stopped) window.destroy()
 
             // ffmpeg's output -> ffplay's input
             val pump = Thread({

@@ -14,6 +14,7 @@ Only the Android platform underneath is replaced, so engine fixes made for Andro
 | `player-core` | SmartTube's ExoPlayer fork (core + `library/sabr`, incl. its protobufs) compiled for the desktop JVM: the SABR request/UMP parsing code, unchanged. |
 | `player` | `SabrSession` / `SabrTrackLoader`: drives a SABR session with that code and writes each track's container bytes (init + media segments) to a stream. `SabrPlayer`: loaders -> `TrackPipe` -> `LocalStreamServer` (127.0.0.1) -> ffmpeg (joins video + audio, no re-encode) -> ffplay window. The desktop app will swap ffplay for embedded mpv. |
 | `cli` | Command-line tests: search, stream resolution, `sabr` download test. |
+| `app` | The desktop app (Compose for Desktop): Home / Search / Subscriptions / History / Trending / Music / Gaming / News rows and grids from the engine, channel and playlist pages, sign-in with a code, and playback through `SabrPlayer`. Log: `%APPDATA%\SmartTube\logs\app.log`. |
 
 `android-shim` also has an `android.webkit.WebView` for the engine's PoToken generators, which run unchanged:
 
@@ -39,6 +40,9 @@ cli\build\install\cli\bin\cli.bat search lofi radio
 cli\build\install\cli\bin\cli.bat formats <videoId>
 cli\build\install\cli\bin\cli.bat play <videoId>     # opens a player window (needs ffmpeg + ffplay on PATH)
 cli\build\install\cli\bin\cli.bat sabr <videoId> 20  # SABR download test into build\sabr-test
+
+gradlew :app:run                                     # the desktop app
+gradlew :app:createDistributable                     # -> app\build\compose\binaries\main\app\SmartTube\SmartTube.exe
 ```
 
 Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
@@ -60,7 +64,16 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
 - [x] Player window: 1080p60 + audio plays from SABR (`cli play <videoId>`); verified headless with `-Dsmarttube.record=out.mkv`
 - [ ] Seeking, pause/quality controls, embedded mpv instead of ffplay
 - [x] Sign-in with a Google account (`cli signin` / `account` / `signout`, TV device code at yt.be/activate)
-- [ ] Desktop UI (Compose for Desktop), installer (jpackage)
+- [ ] Installer (jpackage MSI), live streams
+
+## Status (step 3: app window)
+
+- [x] Window with a sidebar: Home, Search, Subscriptions, History, Trending, Music, Gaming, News, Account
+- [x] Rows (several groups) or a grid that loads more while scrolling (one group); thumbnails, durations, watch progress
+- [x] Channel and playlist pages with a back button; videos play in the SABR player window, with a Stop button
+- [x] Sign in / sign out inside the app (code at yt.be/activate)
+- [ ] Player inside the app window (embedded mpv), seeking and quality controls
+- [ ] SmartTube features: SponsorBlock, playback speed, settings
 
 ## Known small issues
 
