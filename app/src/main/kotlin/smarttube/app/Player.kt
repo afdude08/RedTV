@@ -46,9 +46,17 @@ object Player {
     /** The quality playing now (0 while loading). */
     var playingQuality by mutableIntStateOf(0)
         private set
-    /** The best quality wanted (the last one picked); kept from video to video. */
+    /** The best quality wanted (the last one picked); kept from video to video. Not used in [auto]. */
     var maxHeight by mutableIntStateOf(1080)
         private set
+    /**
+     * Auto quality: start at the best this screen can show, and step down when this computer can't keep up
+     * (frames dropped, picture lagging behind the sound) or the download can't (playback stops to buffer).
+     */
+    var auto by mutableStateOf(true)
+        private set
+    /** A short message under the video (e.g. why Auto lowered the quality), cleared by the UI. */
+    var hint by mutableStateOf<String?>(null)
     var description by mutableStateOf("")
         private set
     var volume by mutableIntStateOf(100)
@@ -84,6 +92,14 @@ object Player {
     /** Between loadfile and mpv's file-loaded: ignore the previous file's end. */
     @Volatile private var loading = false
     private var lastStatsMs = 0L
+
+    /** Auto: the best quality that has played smoothly so far (lowered when it struggles); this session only. */
+    @Volatile private var autoCap = Int.MAX_VALUE
+    // Auto's watch on playback: dropped frames since the last check, and how many bad checks in a row
+    private var watchFrom = 0L
+    private var lastDrops = -1L
+    private var lastDropsAt = 0L
+    private var badChecks = 0
 
     private val mpvLib by lazy { Mpv.load() }
     @Volatile private var mpvInstance: Mpv? = null
@@ -130,17 +146,22 @@ object Player {
                     positionMs = offsetMs + (sec * 1000).toLong()
                     stream?.let { bufferedMs = it.bufferedUntilMs }
                     logStats()
+                    watchPlayback()
                 }
                 "pause" -> playing = e.value == "no" && !loading
                 "paused-for-cache" -> if (e.value == "yes" && !loading) {
                     status = "Buffering..."
                     System.err.println("PlayerBuffering at t=$positionMs buffered=${stream?.bufferedUntilMs}")
+                    if (System.currentTimeMillis() > watchFrom) lowerAuto("the download couldn't keep up")
                 } else if (status == "Buffering...") status = ""
             }
             Mpv.Event.FileLoaded -> loading = false
             Mpv.Event.PlaybackRestart -> {
                 loading = false
                 status = ""
+                // Starting up drops a few frames anyway: judge from 5 s in
+                watchFrom = System.currentTimeMillis() + 5_000
+                lastDrops = -1; badChecks = 0
                 playing = mpv?.get("pause") == "no"
             }
             is Mpv.Event.EndFile -> if (!loading) when (e.reason) {
@@ -161,6 +182,50 @@ object Player {
             "decoderDrops=${m.get("decoder-frame-drop-count")} cacheAhead=${m.get("demuxer-cache-duration")} " +
             "downloaded=${stream?.bufferedUntilMs} hwdec=${m.get("hwdec-current")} " +
             "fps=${m.get("container-fps")} displayFps=${m.get("display-fps")}")
+    }
+
+    /** The screen's own quality (a 1920x1080 screen: 1080). Nothing above it would look any sharper. */
+    private fun screenQuality(): Int = runCatching {
+        val mode = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.displayMode
+        smarttube.player.SabrSession.quality(mode.width, mode.height)
+    }.getOrDefault(1080)
+
+    /** The quality limit for the next stream. */
+    private fun wantedQuality(): Int = if (auto) minOf(screenQuality(), autoCap) else maxHeight
+
+    /**
+     * Auto: every second or so of playback, look at the frames mpv had to drop. A screen slower than the video
+     * (a 60 fps video on a 30 Hz screen) drops some anyway; more than that, or the picture lagging behind the
+     * sound, on two checks in a row (a few seconds) = this computer can't keep up: one step down.
+     */
+    private fun watchPlayback() {
+        if (!auto || loading) return
+        val now = System.currentTimeMillis()
+        if (now < watchFrom || now - lastDropsAt < 2_000) return
+        val m = mpv ?: return
+        val drops = m.get("frame-drop-count")?.toLongOrNull() ?: return
+        val before = lastDrops
+        val seconds = (now - lastDropsAt) / 1000.0
+        lastDrops = drops; lastDropsAt = now
+        if (before < 0) return
+        val fps = m.get("container-fps")?.toDoubleOrNull() ?: return
+        val screenFps = m.get("display-fps")?.toDoubleOrNull() ?: fps
+        val extraDrops = (drops - before) / seconds - maxOf(0.0, fps - screenFps)
+        val lag = kotlin.math.abs(m.get("avsync")?.toDoubleOrNull() ?: 0.0)
+        badChecks = if (extraDrops > fps * 0.1 || lag > 0.2) badChecks + 1 else 0
+        if (badChecks >= 2) lowerAuto("this computer couldn't keep up")
+    }
+
+    /** Auto: one step down from what's playing, from the same spot. */
+    private fun lowerAuto(reason: String) {
+        if (!auto) return
+        val lower = qualities.filter { it < playingQuality }.maxOrNull() ?: return
+        autoCap = lower
+        badChecks = 0
+        watchFrom = Long.MAX_VALUE // until the new stream plays
+        System.err.println("PlayerAuto ${playingQuality}p -> ${lower}p: $reason")
+        hint = "Auto: ${lower}p ($reason at ${playingQuality}p)"
+        seekTo(positionMs)
     }
 
     fun open(media: MediaItem) {
@@ -202,7 +267,7 @@ object Player {
         stopStream()
         if (gen != generation) return
         val s = try {
-            SabrStream(formatInfo, ms, maxHeight)
+            SabrStream(formatInfo, ms, wantedQuality())
         } catch (e: Exception) {
             status = "Playback failed: ${e.message}"; return
         }
@@ -248,10 +313,20 @@ object Player {
         worker.execute { mpv?.command("cycle", "pause") }
     }
 
+    /** A fixed quality (turns Auto off). */
     fun setQuality(height: Int) {
-        if (height == playingQuality) return
+        auto = false
         maxHeight = height
-        seekTo(positionMs)
+        if (height != playingQuality) seekTo(positionMs)
+    }
+
+    /** Auto quality, starting again from the best this screen can show. */
+    fun setAuto() {
+        auto = true
+        autoCap = Int.MAX_VALUE
+        val target = wantedQuality()
+        val expected = qualities.filter { it <= target }.maxOrNull() ?: qualities.minOrNull()
+        if (expected != null && expected != playingQuality) seekTo(positionMs)
     }
 
     fun changeVolume(value: Int) {

@@ -30,6 +30,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +96,8 @@ private fun Controls() {
             Spacer(Modifier.width(8.dp))
             Text("${formatDuration(shown)} / ${formatDuration(Player.durationMs)}", color = Color.White, fontSize = 13.sp)
             Spacer(Modifier.width(16.dp))
-            Text(Player.status, color = Color(0xFFB0B0B8), fontSize = 13.sp, maxLines = 1,
+            Player.hint?.let { h -> LaunchedEffect(h) { kotlinx.coroutines.delay(8_000); if (Player.hint == h) Player.hint = null } }
+            Text(Player.status.ifEmpty { Player.hint ?: "" }, color = Color(0xFFB0B0B8), fontSize = 13.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             QualityMenu()
             IconButton(onClick = { Player.changeVolume(if (Player.volume > 0) 0 else 100) }) {
@@ -120,13 +122,17 @@ private fun QualityMenu() {
     if (Player.playingQuality == 0) return // still loading: nothing to choose from yet
     Box {
         TextButton(onClick = { open = true }) {
-            Text("${Player.playingQuality}p", color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text((if (Player.auto) "Auto · " else "") + "${Player.playingQuality}p", color = Color.White, fontWeight = FontWeight.SemiBold)
         }
-        // Only the qualities this video has
+        // Auto, then only the qualities this video has
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Auto" + if (Player.auto) "  ✓" else "") },
+                onClick = { open = false; Player.setAuto() },
+            )
             Player.qualities.forEach { h ->
                 DropdownMenuItem(
-                    text = { Text("${h}p" + if (h == Player.playingQuality) "  ✓" else "") },
+                    text = { Text("${h}p" + if (!Player.auto && h == Player.playingQuality) "  ✓" else "") },
                     onClick = { open = false; Player.setQuality(h) },
                 )
             }
