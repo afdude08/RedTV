@@ -72,7 +72,7 @@ enum class Section(val label: String, val icon: ImageVector, val needsAccount: B
 data class Opened(val item: MediaItem)
 
 fun main() {
-    // Menus as separate windows, so they show above the video (VLC draws in a native panel on top of everything else)
+    // Menus as separate windows, so they show above the video (the video is a native window on top of everything else)
     System.setProperty("compose.layers.type", "WINDOW")
     if (System.getProperty("smarttube.log") == null) System.setProperty("smarttube.log", "i")
     logToFile()

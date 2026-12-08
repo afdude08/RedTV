@@ -14,7 +14,7 @@ Only the Android platform underneath is replaced, so engine fixes made for Andro
 | `player-core` | SmartTube's ExoPlayer fork (core + `library/sabr`, incl. its protobufs) compiled for the desktop JVM: the SABR request/UMP parsing code, unchanged. |
 | `player` | `SabrSession` / `SabrTrackLoader`: drives a SABR session with that code and writes each track's container bytes (init + media segments) to a stream. `SabrPlayer`: loaders -> `TrackPipe` -> `LocalStreamServer` (127.0.0.1) -> ffmpeg (joins video + audio, no re-encode). `SabrStream` = that pipeline as one fragmented MP4 stream starting at any time (seeking = a new stream). `SabrPlayer` plays it in an ffplay window (CLI). |
 | `cli` | Command-line tests: search, stream resolution, `sabr` download test. |
-| `app` | The desktop app (Compose for Desktop): Home / Search / Subscriptions / History / Trending / Music / Gaming / News rows and grids from the engine, channel and playlist pages, sign-in with a code, and the player inside the window: `SabrStream` -> VLC (libvlc via [vlcj](https://github.com/caprica/vlcj)) drawing into the window. Log: `%APPDATA%\SmartTube\logs\app.log`. |
+| `app` | The desktop app (Compose for Desktop): Home / Search / Subscriptions / History / Trending / Music / Gaming / News rows and grids from the engine, channel and playlist pages, sign-in with a code, and the player inside the window: `SabrStream` -> [mpv](https://mpv.io) (libmpv, via JNA) drawing into the window. Log: `%APPDATA%\SmartTube\logs\app.log`. |
 
 `android-shim` also has an `android.webkit.WebView` for the engine's PoToken generators, which run unchanged:
 
@@ -28,8 +28,9 @@ Only the Android platform underneath is replaced, so engine fixes made for Andro
 
 ## Build & run
 
-Requires JDK 21, the .NET 10 SDK, the WebView2 runtime (part of Windows 11), ffmpeg on PATH, VLC media player 3.x
-(64-bit, for the app's player) and the Android SDK platform 35 jar
+Requires JDK 21, the .NET 10 SDK, the WebView2 runtime (part of Windows 11), ffmpeg on PATH, `libmpv-2.dll`
+(64-bit, for the app's player: put it in `mpv\` here; builds: https://github.com/shinchiro/mpv-winbuild-cmake/releases,
+the `mpv-dev-x86_64` archive) and the Android SDK platform 35 jar
 (for compiling only; path override: `-PandroidJar=...`).
 
 ```
@@ -72,9 +73,8 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
 - [x] Rows (several groups) or a grid that loads more while scrolling (one group); thumbnails, durations, watch progress
 - [x] Channel and playlist pages with a back button; videos play in the SABR player window, with a Stop button
 - [x] Sign in / sign out inside the app (code at yt.be/activate)
-- [x] Player inside the app window (VLC): pause, seek bar, -10/+10 s, quality 144p-2160p, volume, fullscreen
+- [x] Player inside the app window (mpv; was VLC, whose sound ran out of step): pause, seek bar, -10/+10 s, quality 144p-2160p, volume, fullscreen
       (keys: Space/K, Left/Right, Up/Down, F, Esc; click = pause, double-click = fullscreen)
-- [ ] Known: right after switching to a VP9 quality (1440p/2160p) the picture is garbled for a few seconds
 - [ ] SmartTube features: SponsorBlock, playback speed, settings
 
 ## Known small issues

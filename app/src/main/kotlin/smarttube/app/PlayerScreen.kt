@@ -48,7 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Video on top, controls underneath (VLC draws in a native panel, so nothing can be drawn over the video). */
+/** Video on top, controls underneath (mpv draws in a native window, so nothing can be drawn over the video). */
 @Composable
 fun PlayerScreen() {
     Column(Modifier.fillMaxSize().background(Color.Black)) {

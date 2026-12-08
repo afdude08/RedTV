@@ -66,7 +66,15 @@ class SabrStream(
             "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000",
             "-f", "mp4", "pipe:1",
         ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        output = mux.inputStream
+        // -Dsmarttube.tee=<file>: also save exactly what the player reads (for checking the stream)
+        output = System.getProperty("smarttube.tee")?.let { tee ->
+            val copy = File(tee).outputStream().buffered()
+            object : java.io.FilterInputStream(mux.inputStream) {
+                override fun read(b: ByteArray, off: Int, len: Int): Int =
+                    super.read(b, off, len).also { if (it > 0) copy.write(b, off, it) }
+                override fun close() { runCatching { copy.close() }; super.close() }
+            }
+        } ?: mux.inputStream
         server.serve("stream", output, "video/mp4")
         url = server.url("stream")
     }

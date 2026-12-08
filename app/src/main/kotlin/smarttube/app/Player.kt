@@ -7,15 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
+import com.sun.jna.Native
 import kotlinx.coroutines.runBlocking
 import smarttube.player.SabrStream
-import uk.co.caprica.vlcj.factory.MediaPlayerFactory
-import uk.co.caprica.vlcj.log.LogLevel
-import uk.co.caprica.vlcj.log.NativeLog
-import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
-import uk.co.caprica.vlcj.player.base.MediaPlayer
-import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
-import uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer
 import java.awt.Canvas
 import java.awt.Color
 import java.awt.event.MouseAdapter
@@ -23,8 +17,8 @@ import java.awt.event.MouseEvent
 import java.util.concurrent.Executors
 
 /**
- * The player inside the app window: SabrStream (SmartTube's SABR code + ffmpeg) -> VLC (libvlc, via vlcj)
- * drawing into [canvas]. Seeking or changing quality starts a new SabrStream at that position.
+ * The player inside the app window: SabrStream (SmartTube's SABR code + ffmpeg) -> mpv (libmpv) drawing into
+ * [canvas]. Seeking or changing quality starts a new SabrStream at that position.
  * State is Compose state, read by PlayerScreen.
  */
 object Player {
@@ -58,13 +52,20 @@ object Player {
     /** A short message for the browse screens (e.g. live streams), cleared by the UI. */
     var notice by mutableStateOf<String?>(null)
 
-    /** VLC draws here; the player screen shows it. Clicks: pause; double-click: fullscreen. */
+    /** mpv draws in a window inside this. Clicks on the video: pause; double-click: fullscreen. */
     val canvas: Canvas = Canvas().apply {
         background = Color.BLACK
         isFocusable = false
         addMouseListener(object : MouseAdapter() {
+            private var last = 0L to 0
             override fun mouseClicked(e: MouseEvent) {
-                if (e.clickCount == 2) fullscreen = !fullscreen else if (e.clickCount == 1) togglePause()
+                // mpv's window passes each mouse message on to this one, so a click can arrive twice
+                if (e.`when` - last.first < 100 && e.clickCount == last.second) return
+                last = e.`when` to e.clickCount
+                when (e.clickCount) {
+                    1 -> togglePause()
+                    2 -> { togglePause(); fullscreen = !fullscreen } // undo the first click's pause
+                }
             }
         })
     }
@@ -75,51 +76,86 @@ object Player {
     private var info: MediaItemFormatInfo? = null
     private var stream: SabrStream? = null
     @Volatile private var offsetMs = 0L
+    /** Between loadfile and mpv's file-loaded: ignore the previous file's end. */
+    @Volatile private var loading = false
+    private var lastStatsMs = 0L
 
-    private val vlc: EmbeddedMediaPlayer? by lazy {
-        if (!NativeDiscovery().discover()) return@lazy null
-        val factory = MediaPlayerFactory(
-            "--no-video-title-show", "--quiet",
-            // Don't drop "late" frames when playback (re)starts: dropping reference frames smears the picture until the next keyframe
-            "--no-avcodec-hurry-up", "--avcodec-skip-frame=0", "--avcodec-skip-idct=0", "--no-drop-late-frames", "--no-skip-frames",
-        )
-        // VLC's own warnings go to the app log (with -Dsmarttube.vlclog=debug, everything)
-        vlcLog = factory.application().newLog().apply {
-            setLevel(if (System.getProperty("smarttube.vlclog") == "debug") LogLevel.DEBUG else LogLevel.WARNING)
-            addLogListener { level, module, _, _, _, _, _, message -> System.err.println("VLC $level $module: $message") }
+    private val mpvLib by lazy { Mpv.load() }
+    @Volatile private var mpvInstance: Mpv? = null
+
+    /** The mpv player: created on first use (on the worker), and again if it shut down. Null without libmpv-2.dll. */
+    private val mpv: Mpv?
+        get() = mpvInstance?.takeIf { it.isAlive } ?: synchronized(this) {
+            mpvInstance?.takeIf { it.isAlive } ?: newMpv()?.also { mpvInstance = it }
         }
-        factory.mediaPlayers().newEmbeddedMediaPlayer().apply {
-            videoSurface().set(factory.videoSurfaces().newVideoSurface(canvas))
-            input().enableKeyInputHandling(false)
-            input().enableMouseInputHandling(false)
-            events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
-                override fun playing(mediaPlayer: MediaPlayer) { playing = true; status = "" }
-                override fun paused(mediaPlayer: MediaPlayer) { playing = false }
-                override fun stopped(mediaPlayer: MediaPlayer) { playing = false }
-                override fun finished(mediaPlayer: MediaPlayer) { playing = false; ended = true }
-                override fun error(mediaPlayer: MediaPlayer) { playing = false; status = "Playback error" }
-                override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) {
-                    positionMs = offsetMs + newTime
-                    stream?.let { bufferedMs = it.bufferedUntilMs }
-                    logStats(mediaPlayer, newTime)
-                }
-            })
+
+    private fun newMpv(): Mpv? {
+        val lib = mpvLib ?: return null
+        return Mpv(lib, ::onMpvEvent).apply {
+            option("config", "no")
+            option("terminal", "no")
+            option("osc", "no")
+            option("osd-level", "0")
+            option("load-scripts", "no")
+            option("ytdl", "no")
+            option("idle", "yes")
+            option("keep-open", "no")
+            option("hwdec", "auto-safe")
+            option("audio-client-name", "SmartTube")
+            option("cursor-autohide-fs-only", "yes")
+            // Keyboard and mouse go to the app (PlayerScreen's shortcuts, the canvas's clicks)
+            option("input-default-bindings", "no")
+            option("input-builtin-bindings", "no") // incl. "quit when the window closes"
+            option("input-vo-keyboard", "no")
+            // Read ahead: up to a minute / 256 MB, so a slow answer from YouTube doesn't stall playback
+            option("cache", "yes")
+            option("demuxer-readahead-secs", "60")
+            option("demuxer-max-bytes", "256MiB")
+            start()
+            observe("time-pos")
+            observe("pause")
+            observe("paused-for-cache")
         }
     }
 
-    private var vlcLog: NativeLog? = null
-    private var lastStatsMs = 0L
+    private fun onMpvEvent(e: Mpv.Event) {
+        when (e) {
+            is Mpv.Event.Property -> when (e.name) {
+                "time-pos" -> e.value?.toDoubleOrNull()?.let { sec ->
+                    positionMs = offsetMs + (sec * 1000).toLong()
+                    stream?.let { bufferedMs = it.bufferedUntilMs }
+                    logStats()
+                }
+                "pause" -> playing = e.value == "no" && !loading
+                "paused-for-cache" -> if (e.value == "yes" && !loading) {
+                    status = "Buffering..."
+                    System.err.println("PlayerBuffering at t=$positionMs buffered=${stream?.bufferedUntilMs}")
+                } else if (status == "Buffering...") status = ""
+            }
+            Mpv.Event.FileLoaded -> loading = false
+            Mpv.Event.PlaybackRestart -> {
+                loading = false
+                status = ""
+                playing = mpv?.get("pause") == "no"
+            }
+            is Mpv.Event.EndFile -> if (!loading) when (e.reason) {
+                0 -> { playing = false; ended = true }
+                4 -> { playing = false; status = "Playback error" }
+            }
+            is Mpv.Event.Log -> System.err.println("mpv ${e.level} ${e.prefix}: ${e.text}")
+        }
+    }
 
-    /** Every 5 s of playback: where VLC is, what's downloaded, and VLC's frame/audio counters. */
-    private fun logStats(p: MediaPlayer, vlcTimeMs: Long) {
+    /** Every 5 s of playback: position, A/V offset, dropped frames, and how far ahead mpv / the download are. */
+    private fun logStats() {
         val now = System.currentTimeMillis()
         if (now - lastStatsMs < 5_000) return
         lastStatsMs = now
-        val st = p.media().info()?.statistics() ?: return
-        System.err.println("PlayerStats t=${offsetMs + vlcTimeMs} buffered=${stream?.bufferedUntilMs} " +
-            "decodedV=${st.decodedVideo()} shown=${st.picturesDisplayed()} lostPics=${st.picturesLost()} " +
-            "decodedA=${st.decodedAudio()} playedA=${st.audioBuffersPlayed()} lostA=${st.audioBuffersLost()} " +
-            "rate=${p.status().rate()} vouts=${p.status().videoOutputs()}")
+        val m = mpv ?: return
+        System.err.println("PlayerStats t=$positionMs avsync=${m.get("avsync")} drops=${m.get("frame-drop-count")} " +
+            "decoderDrops=${m.get("decoder-frame-drop-count")} cacheAhead=${m.get("demuxer-cache-duration")} " +
+            "downloaded=${stream?.bufferedUntilMs} hwdec=${m.get("hwdec-current")} " +
+            "fps=${m.get("container-fps")} displayFps=${m.get("display-fps")}")
     }
 
     fun open(media: MediaItem) {
@@ -138,7 +174,7 @@ object Player {
             if (gen != generation) return@execute
             stopStream()
             try {
-                if (vlc == null) { status = "VLC media player is needed to play videos (videolan.org)"; return@execute }
+                if (mpv == null) { status = "The video player (libmpv-2.dll) is missing"; return@execute }
                 val service = runBlocking { Engine.service() }
                 val formatInfo = service.mediaItemService.getFormatInfo(media.videoId)
                 if (gen != generation) return@execute
@@ -154,9 +190,10 @@ object Player {
         }
     }
 
-    /** On the worker: a new stream from [ms], handed to VLC. */
+    /** On the worker: a new stream from [ms], handed to mpv. */
     private fun startAt(ms: Long, gen: Int) {
         val formatInfo = info ?: return
+        val m = mpv ?: return
         stopStream()
         if (gen != generation) return
         val s = try {
@@ -171,13 +208,20 @@ object Player {
         heights = s.heights.filter { it >= 144 }
         description = s.description
         ended = false
-        vlc?.media()?.play(s.url)
-        vlc?.audio()?.setVolume(volume)
+        // The video panel may only just have been shown: mpv needs its native window
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!canvas.isDisplayable && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        m.set("wid", Native.getComponentID(canvas).toString())
+        m.set("volume", volume.toString())
+        m.set("pause", "no")
+        loading = true
+        m.command("loadfile", s.url)
     }
 
     /** On the worker. */
     private fun stopStream() {
-        vlc?.controls()?.stop()
+        loading = true
+        if (stream != null) mpv?.command("stop")
         stream?.close()
         stream = null
     }
@@ -194,9 +238,8 @@ object Player {
     fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
 
     fun togglePause() {
-        val p = vlc ?: return
         if (ended) { seekTo(0); return }
-        worker.execute { p.controls().setPause(p.status().isPlaying) }
+        worker.execute { mpv?.command("cycle", "pause") }
     }
 
     fun setQuality(height: Int) {
@@ -208,11 +251,13 @@ object Player {
     fun changeVolume(value: Int) {
         volume = value.coerceIn(0, 100)
         val v = volume
-        worker.execute { vlc?.audio()?.setVolume(v) }
+        worker.execute { mpv?.set("volume", v.toString()) }
     }
 
     fun close() {
         generation++
+        // Stop mpv now, before the video panel (mpv's window) goes away with the player screen
+        if (stream != null) mpvInstance?.takeIf { it.isAlive }?.commandAsync("stop")
         item = null
         fullscreen = false
         playing = false
