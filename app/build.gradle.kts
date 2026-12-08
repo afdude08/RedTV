@@ -14,6 +14,7 @@ dependencies {
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
+    implementation("uk.co.caprica:vlcj:4.8.3") // video inside the window, via the installed VLC (libvlc)
 }
 
 compose.desktop {

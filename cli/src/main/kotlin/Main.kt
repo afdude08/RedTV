@@ -96,7 +96,8 @@ private fun formats(service: com.liskovsoft.mediaserviceinterfaces.ServiceManage
         val title = info.title ?: runCatching { service.mediaItemService.getMetadata(videoId)?.title }.getOrNull() ?: videoId
         println("\n== Playing \"$title\" (close the window to stop)")
         val record = System.getProperty("smarttube.record")?.let { File(it) }
-        return smarttube.player.SabrPlayer(info, title).play(recordTo = record)
+        val start = (System.getProperty("smarttube.start")?.toLongOrNull() ?: 0) * 1000
+        return smarttube.player.SabrPlayer(info, title).play(recordTo = record, startMs = start)
     }
     if (play && okStream) playWithFfplay(info)
     return okStream

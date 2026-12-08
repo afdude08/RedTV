@@ -39,11 +39,12 @@ class SabrSession(formatInfo: MediaItemFormatInfo) {
     /** Best audio, preferring the original track (not a dubbed or speech-boosted copy). */
     fun pickAudio(): Format? = formats(C.TRACK_TYPE_AUDIO).maxByOrNull { it.bitrate }
 
-    fun loader(trackType: Int, format: Format, sink: OutputStream): SabrTrackLoader {
+    /** A loader for one track; with [startMs] > 0 the media starts there (a seek). */
+    fun loader(trackType: Int, format: Format, sink: OutputStream, startMs: Long = 0): SabrTrackLoader {
         val stream = manifest.getSabrStream(trackType)
         stream.formatSelector = if (trackType == C.TRACK_TYPE_VIDEO)
             VideoSelector("selected_video", false, format) else AudioSelector("selected_audio", false, format)
-        return SabrTrackLoader(manifest, trackType, format, sink)
+        return SabrTrackLoader(manifest, trackType, format, sink, startMs)
     }
 }
 
@@ -52,6 +53,7 @@ class SabrTrackLoader(
     private val trackType: Int,
     val format: Format,
     private val sink: OutputStream,
+    private val startMs: Long = 0,
 ) : Runnable {
     @Volatile var bytesWritten = 0L; private set
     @Volatile var bufferedUntilMs = 0L; private set
@@ -69,11 +71,15 @@ class SabrTrackLoader(
         val input = SabrExtractorInput(stream)
         val buffer = ByteArray(64 * 1024)
         var isInit = true
+        var seekPending = startMs > 0
         var emptyResponses = 0
 
         try {
             while (!stopped) {
-                val body = manifest.createVideoPlaybackAbrRequest(trackType, isInit).toByteArray()
+                // The first media request after the init segment asks for the start position, the rest continue from there
+                val seekTimeUs = if (!isInit && seekPending) startMs * 1000 else C.TIME_UNSET
+                if (!isInit) seekPending = false
+                val body = manifest.createVideoPlaybackAbrRequest(trackType, isInit, seekTimeUs).toByteArray()
                 val url = manifest.getRequestUrl(trackType)
                 val spec = DataSpec(Uri.parse(url), DataSpec.HTTP_METHOD_POST, body, 0, 0, C.LENGTH_UNSET.toLong(),
                     null, 0, HEADERS)
@@ -104,6 +110,13 @@ class SabrTrackLoader(
                 Log.d(TAG, "$name: +$got bytes, buffered to ${bufferedUntilMs / 1000}s of ${manifest.durationMs / 1000}s")
 
                 if (!isInit && manifest.durationMs > 0 && bufferedUntilMs >= manifest.durationMs - 500) break
+                if (got == 0L && isInit) {
+                    // No init segment yet (the server sometimes answers the first request with only policies): ask again
+                    if (++emptyResponses >= 8) throw IOException("no init segment from the server")
+                    val wait = stream.backoffTimeMs.takeIf { it > 0 } ?: 250
+                    Thread.sleep(wait.toLong())
+                    continue
+                }
                 if (got == 0L && !isInit) {
                     if (++emptyResponses >= 5) { Log.w(TAG, "$name: no more media from the server"); break }
                 } else emptyResponses = 0

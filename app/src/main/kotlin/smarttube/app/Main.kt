@@ -19,10 +19,8 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Newspaper
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material3.Icon
@@ -35,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,15 +72,20 @@ enum class Section(val label: String, val icon: ImageVector, val needsAccount: B
 data class Opened(val item: MediaItem)
 
 fun main() {
+    // Menus as separate windows, so they show above the video (VLC draws in a native panel on top of everything else)
+    System.setProperty("compose.layers.type", "WINDOW")
     if (System.getProperty("smarttube.log") == null) System.setProperty("smarttube.log", "i")
     logToFile()
     Engine.start()
     application {
+        val windowState = rememberWindowState(size = DpSize(1360.dp, 860.dp))
         Window(
-            onCloseRequest = { Playback.stop(); exitApplication() },
+            onCloseRequest = { Player.close(); exitApplication() },
             title = "SmartTube",
-            state = rememberWindowState(size = DpSize(1360.dp, 860.dp)),
+            state = windowState,
+            onPreviewKeyEvent = ::playerKeys,
         ) {
+            LaunchedEffect(Player.fullscreen) { Fullscreen.set(window, Player.fullscreen) }
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Accent,
                 background = Color(0xFF141417),
@@ -103,19 +107,19 @@ fun App() {
     val onOpen: (MediaItem) -> Unit = { item ->
         when (item.type) {
             MediaItem.TYPE_CHANNEL, MediaItem.TYPE_PLAYLIST -> opened.add(Opened(item))
-            else -> if (item.videoId != null) Playback.play(item)
+            else -> if (item.videoId != null) Player.open(item)
                     else if (item.channelId != null) opened.add(Opened(item))
         }
     }
 
     Row(Modifier.fillMaxSize()) {
-        NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        if (!Player.fullscreen) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             Text("SmartTube", color = Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                 modifier = Modifier.padding(vertical = 14.dp))
             Section.entries.forEach { s ->
                 NavigationRailItem(
-                    selected = section == s && opened.isEmpty(),
-                    onClick = { section = s; opened.clear() },
+                    selected = section == s && opened.isEmpty() && Player.item == null,
+                    onClick = { Player.close(); section = s; opened.clear() },
                     icon = {
                         val avatar = Engine.account?.avatarImageUrl
                         if (s == Section.ACCOUNT && avatar != null) Thumbnail(avatar, Modifier.size(24.dp).clip(CircleShape))
@@ -129,7 +133,9 @@ fun App() {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val page = opened.lastOrNull()
-                if (page != null) {
+                if (Player.item != null) {
+                    PlayerScreen()
+                } else if (page != null) {
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, top = 8.dp)) {
                             IconButton(onClick = { opened.removeAt(opened.lastIndex) }) {
@@ -144,7 +150,7 @@ fun App() {
                     SectionPage(section, onOpen)
                 }
             }
-            PlaybackBar()
+            NoticeBar()
         }
     }
 }
@@ -180,21 +186,16 @@ private fun SectionPage(section: Section, onOpen: (MediaItem) -> Unit) {
     }
 }
 
+/** A short message (e.g. "Live streams aren't supported yet") that goes away by itself. */
 @Composable
-private fun PlaybackBar() {
-    val title = Playback.title ?: return
+private fun NoticeBar() {
+    val notice = Player.notice ?: return
+    LaunchedEffect(notice) { kotlinx.coroutines.delay(4_000); Player.notice = null }
     Row(
-        Modifier.fillMaxWidth().height(56.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().height(44.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Default.PlayCircle, null, tint = Accent)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-            Text(Playback.status, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        IconButton(onClick = { Playback.stop() }) { Icon(Icons.Default.Stop, "Stop") }
+        Text(notice, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

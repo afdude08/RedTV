@@ -12,9 +12,9 @@ Only the Android platform underneath is replaced, so engine fixes made for Andro
 | `android-shim` | Windows implementations of the few `android.*` / `androidx.*` / RxAndroid / J2V8 classes the engine really uses at runtime: `Context` (data in `%APPDATA%\SmartTube`), `SharedPreferences` (properties files), `Log`, `Uri`, `Base64`, `Handler`, `AssetManager` (assets = classpath resources), and `com.eclipsesource.v8.V8` backed by [Javet](https://github.com/caoccao/Javet) (V8 for Windows x64). |
 | `engine` | Compiles the upstream sources for the desktop JVM. `android.jar` and a few AARs are used **at compile time only**; at runtime the shim classes win and the remaining Android API classes are placeholders that only throw if actually called (UI code the engine shares with the app). |
 | `player-core` | SmartTube's ExoPlayer fork (core + `library/sabr`, incl. its protobufs) compiled for the desktop JVM: the SABR request/UMP parsing code, unchanged. |
-| `player` | `SabrSession` / `SabrTrackLoader`: drives a SABR session with that code and writes each track's container bytes (init + media segments) to a stream. `SabrPlayer`: loaders -> `TrackPipe` -> `LocalStreamServer` (127.0.0.1) -> ffmpeg (joins video + audio, no re-encode) -> ffplay window. The desktop app will swap ffplay for embedded mpv. |
+| `player` | `SabrSession` / `SabrTrackLoader`: drives a SABR session with that code and writes each track's container bytes (init + media segments) to a stream. `SabrPlayer`: loaders -> `TrackPipe` -> `LocalStreamServer` (127.0.0.1) -> ffmpeg (joins video + audio, no re-encode). `SabrStream` = that pipeline as one Matroska stream starting at any time (seeking = a new stream). `SabrPlayer` plays it in an ffplay window (CLI). |
 | `cli` | Command-line tests: search, stream resolution, `sabr` download test. |
-| `app` | The desktop app (Compose for Desktop): Home / Search / Subscriptions / History / Trending / Music / Gaming / News rows and grids from the engine, channel and playlist pages, sign-in with a code, and playback through `SabrPlayer`. Log: `%APPDATA%\SmartTube\logs\app.log`. |
+| `app` | The desktop app (Compose for Desktop): Home / Search / Subscriptions / History / Trending / Music / Gaming / News rows and grids from the engine, channel and playlist pages, sign-in with a code, and the player inside the window: `SabrStream` -> VLC (libvlc via [vlcj](https://github.com/caprica/vlcj)) drawing into the window. Log: `%APPDATA%\SmartTube\logs\app.log`. |
 
 `android-shim` also has an `android.webkit.WebView` for the engine's PoToken generators, which run unchanged:
 
@@ -28,7 +28,8 @@ Only the Android platform underneath is replaced, so engine fixes made for Andro
 
 ## Build & run
 
-Requires JDK 21, the .NET 10 SDK, the WebView2 runtime (part of Windows 11) and the Android SDK platform 35 jar
+Requires JDK 21, the .NET 10 SDK, the WebView2 runtime (part of Windows 11), ffmpeg on PATH, VLC media player 3.x
+(64-bit, for the app's player) and the Android SDK platform 35 jar
 (for compiling only; path override: `-PandroidJar=...`).
 
 ```
@@ -62,7 +63,6 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
       ~70 s stop (tested to 197 s video / 750 s audio of an 862 s video, no `PoToken error: PENDING`).
       Headless Edge gave 128-char (untrusted) tokens and stopped at ~40-70 s.
 - [x] Player window: 1080p60 + audio plays from SABR (`cli play <videoId>`); verified headless with `-Dsmarttube.record=out.mkv`
-- [ ] Seeking, pause/quality controls, embedded mpv instead of ffplay
 - [x] Sign-in with a Google account (`cli signin` / `account` / `signout`, TV device code at yt.be/activate)
 - [ ] Installer (jpackage MSI), live streams
 
@@ -72,7 +72,9 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
 - [x] Rows (several groups) or a grid that loads more while scrolling (one group); thumbnails, durations, watch progress
 - [x] Channel and playlist pages with a back button; videos play in the SABR player window, with a Stop button
 - [x] Sign in / sign out inside the app (code at yt.be/activate)
-- [ ] Player inside the app window (embedded mpv), seeking and quality controls
+- [x] Player inside the app window (VLC): pause, seek bar, -10/+10 s, quality 144p-2160p, volume, fullscreen
+      (keys: Space/K, Left/Right, Up/Down, F, Esc; click = pause, double-click = fullscreen)
+- [ ] Known: right after switching to a VP9 quality (1440p/2160p) the picture is garbled for a few seconds
 - [ ] SmartTube features: SponsorBlock, playback speed, settings
 
 ## Known small issues
