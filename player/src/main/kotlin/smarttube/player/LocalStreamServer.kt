@@ -90,6 +90,21 @@ class LocalStreamServer(private val tracks: Map<String, TrackPipe>) : AutoClosea
         server.start()
     }
 
+    /** Also serves [input] (read once) at /[name]. */
+    fun serve(name: String, input: InputStream, contentType: String = "application/octet-stream") {
+        server.createContext("/$name") { ex ->
+            ex.responseHeaders.add("Content-Type", contentType)
+            ex.sendResponseHeaders(200, 0) // chunked: a live stream of unknown length
+            try {
+                ex.responseBody.use { out -> input.copyTo(out, 256 * 1024) }
+            } catch (_: IOException) {
+                // the player went away
+            } finally {
+                input.close()
+            }
+        }
+    }
+
     fun url(name: String) = "http://127.0.0.1:$port/$name"
 
     override fun close() = server.stop(0)

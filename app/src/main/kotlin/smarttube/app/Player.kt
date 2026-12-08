@@ -10,8 +10,9 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo
 import kotlinx.coroutines.runBlocking
 import smarttube.player.SabrStream
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
+import uk.co.caprica.vlcj.log.LogLevel
+import uk.co.caprica.vlcj.log.NativeLog
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
-import uk.co.caprica.vlcj.media.callback.nonseekable.NonSeekableInputStreamMedia
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer
@@ -19,7 +20,6 @@ import java.awt.Canvas
 import java.awt.Color
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.io.InputStream
 import java.util.concurrent.Executors
 
 /**
@@ -74,8 +74,6 @@ object Player {
     @Volatile private var generation = 0
     private var info: MediaItemFormatInfo? = null
     private var stream: SabrStream? = null
-    /** Held while VLC reads from it: VLC calls back into it, so it must not be garbage collected. */
-    private var media: StreamMedia? = null
     @Volatile private var offsetMs = 0L
 
     private val vlc: EmbeddedMediaPlayer? by lazy {
@@ -85,6 +83,11 @@ object Player {
             // Don't drop "late" frames when playback (re)starts: dropping reference frames smears the picture until the next keyframe
             "--no-avcodec-hurry-up", "--avcodec-skip-frame=0", "--avcodec-skip-idct=0", "--no-drop-late-frames", "--no-skip-frames",
         )
+        // VLC's own warnings go to the app log (with -Dsmarttube.vlclog=debug, everything)
+        vlcLog = factory.application().newLog().apply {
+            setLevel(if (System.getProperty("smarttube.vlclog") == "debug") LogLevel.DEBUG else LogLevel.WARNING)
+            addLogListener { level, module, _, _, _, _, _, message -> System.err.println("VLC $level $module: $message") }
+        }
         factory.mediaPlayers().newEmbeddedMediaPlayer().apply {
             videoSurface().set(factory.videoSurfaces().newVideoSurface(canvas))
             input().enableKeyInputHandling(false)
@@ -98,9 +101,25 @@ object Player {
                 override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) {
                     positionMs = offsetMs + newTime
                     stream?.let { bufferedMs = it.bufferedUntilMs }
+                    logStats(mediaPlayer, newTime)
                 }
             })
         }
+    }
+
+    private var vlcLog: NativeLog? = null
+    private var lastStatsMs = 0L
+
+    /** Every 5 s of playback: where VLC is, what's downloaded, and VLC's frame/audio counters. */
+    private fun logStats(p: MediaPlayer, vlcTimeMs: Long) {
+        val now = System.currentTimeMillis()
+        if (now - lastStatsMs < 5_000) return
+        lastStatsMs = now
+        val st = p.media().info()?.statistics() ?: return
+        System.err.println("PlayerStats t=${offsetMs + vlcTimeMs} buffered=${stream?.bufferedUntilMs} " +
+            "decodedV=${st.decodedVideo()} shown=${st.picturesDisplayed()} lostPics=${st.picturesLost()} " +
+            "decodedA=${st.decodedAudio()} playedA=${st.audioBuffersPlayed()} lostA=${st.audioBuffersLost()} " +
+            "rate=${p.status().rate()} vouts=${p.status().videoOutputs()}")
     }
 
     fun open(media: MediaItem) {
@@ -152,9 +171,7 @@ object Player {
         heights = s.heights.filter { it >= 144 }
         description = s.description
         ended = false
-        val m = StreamMedia(s.output)
-        media = m
-        vlc?.media()?.play(m)
+        vlc?.media()?.play(s.url)
         vlc?.audio()?.setVolume(volume)
     }
 
@@ -163,7 +180,6 @@ object Player {
         vlc?.controls()?.stop()
         stream?.close()
         stream = null
-        media = null
     }
 
     fun seekTo(ms: Long) {
@@ -202,12 +218,5 @@ object Player {
         playing = false
         status = ""
         worker.execute { stopStream(); info = null }
-    }
-
-    /** Hands the joined stream to VLC as it arrives (VLC can't seek in it; seeking makes a new stream). */
-    private class StreamMedia(private val input: InputStream) : NonSeekableInputStreamMedia() {
-        override fun onOpenStream(): InputStream = input
-        override fun onCloseStream(inputStream: InputStream) { }
-        override fun onGetSize(): Long = 0
     }
 }

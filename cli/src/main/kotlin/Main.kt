@@ -37,6 +37,7 @@ fun main(args: Array<String>) {
         "search" -> search(service, rest.ifBlank { "smarttube" }) != null
         "formats" -> formats(service, rest, play = false)
         "play" -> formats(service, rest, play = true)
+        "mux" -> muxTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 30)
         "sabr" -> sabrTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 20, args.getOrNull(3)?.toIntOrNull() ?: 1080)
         "signin" -> signIn(service)
         "account" -> showAccount(service)
@@ -158,6 +159,25 @@ private fun sabrTest(service: com.liskovsoft.mediaserviceinterfaces.ServiceManag
     }
     println("   took ${"%.1f".format(took)}s; files: ${vFile.absolutePath}, ${aFile.absolutePath}")
     return loaders.all { it.error == null && it.bytesWritten > 0 }
+}
+
+/** Saves SabrStream's joined output as-is (what the app's player reads) for [seconds] of wall time. */
+private fun muxTest(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager, videoId: String, seconds: Int): Boolean {
+    val info = service.mediaItemService.getFormatInfo(videoId) ?: return false.also { println("   FAILED: no format info") }
+    val s = smarttube.player.SabrStream(info)
+    println("   ${s.description}")
+    val out = File("build/sabr-test/mux.mkv").apply { parentFile.mkdirs() }
+    val started = System.currentTimeMillis()
+    out.outputStream().use { o ->
+        val buf = ByteArray(1 shl 16)
+        while (System.currentTimeMillis() - started < seconds * 1000L) {
+            val n = s.output.read(buf); if (n < 0) break
+            o.write(buf, 0, n)
+        }
+    }
+    s.close()
+    println("   ${out.length() / 1024} KB in ${(System.currentTimeMillis() - started) / 1000}s -> ${out.absolutePath}")
+    return true
 }
 
 private fun showAccount(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager): Boolean {

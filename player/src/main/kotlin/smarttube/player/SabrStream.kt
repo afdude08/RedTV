@@ -11,7 +11,7 @@ import java.io.InputStream
  * One SABR video as a single playable stream, starting at [startMs]:
  *
  *   SABR loaders (SmartTube's code) -> TrackPipe -> LocalStreamServer (127.0.0.1)
- *     -> ffmpeg (joins video + audio, no re-encoding) -> [output] (Matroska)
+ *     -> ffmpeg (joins video + audio, no re-encoding) -> [output] (fragmented MP4)
  *
  * The output's timestamps start at 0, which is [startMs] in the video. Seeking = a new SabrStream.
  * ffmpeg must be on PATH.
@@ -40,8 +40,14 @@ class SabrStream(
     private val server = LocalStreamServer(mapOf("video" to videoPipe, "audio" to audioPipe))
     private val mux: Process
 
-    /** The joined stream (Matroska); read it once. */
+    /** The joined stream (fragmented MP4); read it once - either this or [url]. */
     val output: InputStream
+
+    /**
+     * The same stream over loopback HTTP, for VLC. VLC paces its reading of HTTP input to playback; callback input
+     * without seeking it treats as a live broadcast (drops audio as "late", rushes the video to catch up).
+     */
+    val url: String
 
     init {
         val ffmpeg = findTool("ffmpeg") ?: run { server.close(); throw IllegalStateException("ffmpeg not found on PATH") }
@@ -50,9 +56,19 @@ class SabrStream(
             ffmpeg, "-hide_banner", "-loglevel", "error",
             "-i", server.url("video"), "-i", server.url("audio"),
             "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-            "-avoid_negative_ts", "make_zero", "-f", "matroska", "pipe:1",
+            "-avoid_negative_ts", "make_zero",
+            // Strict interleaving: never write one track ahead of the other. With the default (10 s) the video
+            // download running ahead put video up to 10 s before its audio, and players then dropped the audio as
+            // "late" and rushed the video to catch up.
+            "-max_interleave_delta", "0",
+            // Fragmented MP4, not Matroska: VLC's Matroska reader needs to seek, so on a pipe VLC fell back to its
+            // ffmpeg reader, whose clock ran ahead of the stream (audio dropped as "late", video rushed through)
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000",
+            "-f", "mp4", "pipe:1",
         ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         output = mux.inputStream
+        server.serve("stream", output, "video/mp4")
+        url = server.url("stream")
     }
 
     val description: String
