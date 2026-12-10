@@ -53,6 +53,8 @@ sourceSets {
         // Android UI dialogs: not part of the engine on Windows
         java.exclude("com/liskovsoft/sharedutils/dialogs/**")
         kotlin.exclude("com/liskovsoft/sharedutils/dialogs/**")
+        // Replaced by engine/src/main/java's own (search filters in any combination)
+        java.exclude { it.file.absolutePath.startsWith(upstreamRoot.absolutePath) && it.relativePath.pathString == "com/liskovsoft/youtubeapi/search/SearchFilterHelper.java" }
         resources.srcDirs(File(upstreamRoot, "youtubeapi/src/main/assets"))
     }
 }

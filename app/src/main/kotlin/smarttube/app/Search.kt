@@ -1,6 +1,13 @@
 package smarttube.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import com.liskovsoft.mediaserviceinterfaces.data.SearchOptions
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -77,6 +84,41 @@ import kotlinx.coroutines.withContext
 object SearchState {
     var text by mutableStateOf("")
     var query by mutableStateOf("")
+    /** The filters (kept from one search to the next until changed). */
+    var length by mutableStateOf(SearchLength.ANY)
+    var uploaded by mutableStateOf(SearchUploaded.ANY)
+    var sort by mutableStateOf(SearchSort.RELEVANCE)
+
+    /** For the engine (SearchOptions flags). */
+    val options: Int get() = length.flag or uploaded.flag or sort.flag
+    val filtered: Boolean get() = length != SearchLength.ANY || uploaded != SearchUploaded.ANY || sort != SearchSort.RELEVANCE
+}
+
+enum class SearchLength(val label: String, val flag: Int) {
+    ANY("Any length", 0),
+    SHORT("Under 4 minutes", SearchOptions.DURATION_UNDER_4),
+    MEDIUM("4 - 20 minutes", SearchOptions.DURATION_BETWEEN_4_20),
+    LONG("Over 20 minutes", SearchOptions.DURATION_OVER_20),
+}
+
+enum class SearchUploaded(val label: String, val flag: Int) {
+    ANY("Any time", 0),
+    HOUR("Last hour", SearchOptions.UPLOAD_DATE_LAST_HOUR),
+    TODAY("Today", SearchOptions.UPLOAD_DATE_TODAY),
+    WEEK("This week", SearchOptions.UPLOAD_DATE_THIS_WEEK),
+    MONTH("This month", SearchOptions.UPLOAD_DATE_THIS_MONTH),
+    YEAR("This year", SearchOptions.UPLOAD_DATE_THIS_YEAR),
+}
+
+/**
+ * Newest / oldest first are sorted here, by the age each video shows: YouTube's search ignores its own "upload date"
+ * (and "rating") order now. They sort the results loaded so far (more load as you scroll down).
+ */
+enum class SearchSort(val label: String, val flag: Int, val order: Comparator<MediaItem>?) {
+    RELEVANCE("Most relevant", 0, null),
+    VIEWS("Most viewed", SearchOptions.SORT_BY_VIEW_COUNT, null),
+    NEWEST("Newest first", 0, compareBy { it.ageSeconds() ?: Long.MAX_VALUE }),
+    OLDEST("Oldest first", 0, compareByDescending { it.ageSeconds() ?: -1L }),
 }
 
 /** Searches typed before, newest first (kept in the data folder; each can be removed from the search list). */
@@ -99,12 +141,46 @@ fun SearchScreen(onOpen: (MediaItem) -> Unit) {
     val query = SearchState.query
     if (query.isNotEmpty()) {
         Column(Modifier.fillMaxSize()) {
-            Text("Results for \"$query\"", style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 24.dp, top = 4.dp))
-            GroupsScreen("search:$query", rows { it.contentService.getSearchObserve(query) }, onOpen, "No results for \"$query\"", grid = true)
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 18.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Results for \"$query\"", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                FilterMenu(SearchState.length, SearchLength.entries, { it.label }, SearchLength.ANY) { SearchState.length = it }
+                FilterMenu(SearchState.uploaded, SearchUploaded.entries, { it.label }, SearchUploaded.ANY) { SearchState.uploaded = it }
+                FilterMenu(SearchState.sort, SearchSort.entries, { it.label }, SearchSort.RELEVANCE) { SearchState.sort = it }
+                if (SearchState.filtered) TextButton(onClick = {
+                    SearchState.length = SearchLength.ANY; SearchState.uploaded = SearchUploaded.ANY; SearchState.sort = SearchSort.RELEVANCE
+                }) { Text("Clear filters") }
+            }
+            val options = SearchState.options
+            val order = SearchState.sort.order
+            GroupsScreen("search:$query:$options:${SearchState.sort}", rows { it.contentService.getSearchObserve(query, options) }, onOpen,
+                if (SearchState.filtered) "No results for \"$query\" with these filters" else "No results for \"$query\"", grid = true, order = order)
         }
     } else {
         Message("Type in the search bar at the top and press Enter")
+    }
+}
+
+/** A filter's button: its current choice (highlighted when not the default); a click lists the choices. */
+@Composable
+private fun <T> FilterMenu(current: T, choices: List<T>, label: (T) -> String, default: T, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = current != default,
+            onClick = { open = true },
+            label = { Text(label(current)) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            choices.forEach { c ->
+                DropdownMenuItem(
+                    text = { Text(label(c), fontWeight = if (c == current) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { open = false; if (c != current) onPick(c) },
+                )
+            }
+        }
     }
 }
 

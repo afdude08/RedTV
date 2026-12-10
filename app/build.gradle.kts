@@ -15,6 +15,7 @@ dependencies {
     implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
     implementation("net.java.dev.jna:jna-platform:5.14.0") // libmpv and Win32 calls
+    implementation("com.google.zxing:core:3.5.3") // the sign-in page's QR code
 }
 
 /**
@@ -39,7 +40,7 @@ compose.desktop {
             includeAllModules = true // the engine uses java.net.http, jdk.httpserver, ...
             targetFormats(TargetFormat.Msi)
             packageName = "SmartTube"
-            packageVersion = "0.1.19"
+            packageVersion = "0.1.21"
             description = "YouTube without ads - SmartTube for Windows"
             vendor = "SmartTube"
             appResourcesRootDir.set(layout.buildDirectory.dir("bundled"))

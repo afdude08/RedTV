@@ -61,6 +61,9 @@ object Settings {
         private set
     var sponsorBlock by mutableStateOf(props.getProperty("sponsorBlock")?.toBoolean() ?: true)
         private set
+    /** Shorts left out everywhere: Home, Subscriptions, search results, channels... */
+    var hideShorts by mutableStateOf(props.getProperty("hideShorts")?.toBoolean() ?: false)
+        private set
     /** The kinds of segments skipped (SponsorBlock's categories). */
     var sponsorCategories by mutableStateOf(
         props.getProperty("sponsorCategories")?.split(',')?.filter { it.isNotBlank() }?.toSet()
@@ -74,6 +77,7 @@ object Settings {
     fun updateCaptionsOn(v: Boolean) { captionsOn = v; save("captionsOn", v) }
     fun updateCaptionLanguage(v: String) { captionLanguage = v; save("captionLanguage", v) }
     fun updateSponsorBlock(v: Boolean) { sponsorBlock = v; save("sponsorBlock", v) }
+    fun updateHideShorts(v: Boolean) { hideShorts = v; save("hideShorts", v) }
     fun updateSponsorCategory(category: String, on: Boolean) {
         sponsorCategories = if (on) sponsorCategories + category else sponsorCategories - category
         save("sponsorCategories", sponsorCategories.joinToString(","))
@@ -146,6 +150,9 @@ fun SettingsScreen() {
         Choice("Default quality", qualityLabel(Settings.defaultQuality), Settings.qualityChoices.map { qualityLabel(it) to { Settings.updateDefaultQuality(it) } })
         Choice("Default speed", speedLabel(Settings.defaultSpeed), Settings.speeds.map { speedLabel(it) to { Player.changeSpeed(it) } })
         Toggle("Play the next video when one ends", "The playlist's next video, or YouTube's \"up next\"", Settings.autoplayNext, Settings::updateAutoplayNext)
+
+        Heading("Videos")
+        Toggle("Hide Shorts", "Leave Shorts out of Home, Subscriptions, search results and channels", Settings.hideShorts, Settings::updateHideShorts)
 
         Heading("Captions")
         Toggle("Show captions", "On every video that has them (the CC button in the player changes it for one video)", Settings.captionsOn, Settings::updateCaptionsOn)

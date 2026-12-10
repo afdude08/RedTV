@@ -1,6 +1,9 @@
 package smarttube.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -73,9 +76,26 @@ import kotlinx.coroutines.withContext
 /** Where a screen's groups come from. */
 typealias GroupsLoader = (ServiceManager) -> Flow<List<MediaGroup>>
 
-/** The items worth a card: drops empty placeholders (no title, video, channel or playlist). */
-fun MediaGroup.cards(): List<MediaItem> = mediaItems.orEmpty().filter {
-    !it.title.isNullOrBlank() || it.videoId != null || it.channelId != null || it.playlistId != null
+/** The items worth a card: drops empty placeholders (no title, video, channel or playlist), and Shorts if hidden. */
+fun MediaGroup.cards(): List<MediaItem> =
+    if (Settings.hideShorts && type == MediaGroup.TYPE_SHORTS) emptyList()
+    else mediaItems.orEmpty().filter { it.worthACard() }
+
+fun MediaItem.worthACard(): Boolean =
+    (!title.isNullOrBlank() || videoId != null || channelId != null || playlistId != null) && !(Settings.hideShorts && isShorts)
+
+/**
+ * How long ago a video came out, in seconds, from its line ("1.2M views • 3 years ago", "Streamed 5 days ago");
+ * null when it doesn't say. For sorting by date: YouTube's search no longer sorts by upload date itself.
+ */
+fun MediaItem.ageSeconds(): Long? {
+    val text = secondTitle ?: return null
+    val m = Regex("""(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago""").find(text) ?: return null
+    val unit = when (m.groupValues[2]) {
+        "second" -> 1L; "minute" -> 60L; "hour" -> 3_600L; "day" -> 86_400L
+        "week" -> 604_800L; "month" -> 2_629_800L; else -> 31_557_600L
+    }
+    return m.groupValues[1].toLong() * unit
 }
 
 fun rows(load: (ServiceManager) -> Observable<List<MediaGroup>>): GroupsLoader = { load(it).asFlow() }
@@ -86,7 +106,8 @@ fun single(load: (ServiceManager) -> Observable<MediaGroup>): GroupsLoader = { s
  * a single group as a grid that loads more as you scroll.
  */
 @Composable
-fun GroupsScreen(key: Any, load: GroupsLoader, onOpen: (MediaItem) -> Unit, emptyText: String = "Nothing here yet", grid: Boolean = false) {
+fun GroupsScreen(key: Any, load: GroupsLoader, onOpen: (MediaItem) -> Unit, emptyText: String = "Nothing here yet", grid: Boolean = false,
+                 order: Comparator<MediaItem>? = null) {
     var groups by remember(key) { mutableStateOf(listOf<MediaGroup>()) }
     var error by remember(key) { mutableStateOf<String?>(null) }
     var done by remember(key) { mutableStateOf(false) }
@@ -108,9 +129,9 @@ fun GroupsScreen(key: Any, load: GroupsLoader, onOpen: (MediaItem) -> Unit, empt
         groups.isEmpty() && error != null -> Message("Couldn't load this page", error) { attempt++ }
         groups.isEmpty() && done -> Message(emptyText)
         groups.isEmpty() -> Loading()
-        groups.size == 1 && done -> GroupGrid(key, groups, onOpen)
+        groups.size == 1 && done -> GroupGrid(key, groups, onOpen, order)
         // All the groups' videos in one grid that scrolls down (e.g. search results), loading more of the first
-        grid && done -> GroupGrid(key, groups, onOpen)
+        grid && done -> GroupGrid(key, groups, onOpen, order)
         grid -> Loading()
         else -> GroupRows(groups, onOpen)
     }
@@ -123,6 +144,7 @@ private fun GroupRows(groups: List<MediaGroup>, onOpen: (MediaItem) -> Unit) {
         val columns = ((maxWidth - 36.dp + 4.dp) / (CARD_WIDTH.dp + 4.dp)).toInt().coerceAtLeast(1)
         LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {
             groups.forEachIndexed { g, group ->
+                if (group.cards().isEmpty()) return@forEachIndexed // e.g. the Shorts row, with Shorts hidden
                 group.title?.takeIf { it.isNotBlank() }?.let { title ->
                     item(key = "title$g") {
                         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
@@ -144,7 +166,7 @@ private fun GroupRows(groups: List<MediaGroup>, onOpen: (MediaItem) -> Unit) {
 }
 
 @Composable
-private fun GroupGrid(key: Any, groups: List<MediaGroup>, onOpen: (MediaItem) -> Unit) {
+private fun GroupGrid(key: Any, groups: List<MediaGroup>, onOpen: (MediaItem) -> Unit, order: Comparator<MediaItem>? = null) {
     // One card per video (a video can be in more than one group)
     fun id(i: MediaItem) = i.videoId ?: i.playlistId ?: i.channelId ?: i.title
     val items = remember(key) { mutableStateListOf<MediaItem>().apply { addAll(groups.flatMap { it.cards() }.distinctBy(::id)) } }
@@ -158,7 +180,7 @@ private fun GroupGrid(key: Any, groups: List<MediaGroup>, onOpen: (MediaItem) ->
             .distinctUntilChanged()
             .collect { last ->
                 val group = next
-                if (group != null && !loadingMore && last >= items.size - 8) {
+                if (group != null && !loadingMore && last >= items.count { it.worthACard() } - 8) {
                     loadingMore = true
                     scope.launch {
                         val more = runCatching {
@@ -179,7 +201,9 @@ private fun GroupGrid(key: Any, groups: List<MediaGroup>, onOpen: (MediaItem) ->
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(items.size) { i -> MediaCard(items[i], onOpen) }
+        // Shorts hidden (also from what loads later), and in the chosen order
+        val shown = items.filter { it.worthACard() }.let { if (order != null) it.sortedWith(order) else it }
+        items(shown.size) { i -> MediaCard(shown[i], onOpen) }
     }
 }
 
@@ -211,20 +235,32 @@ fun AccountScreen() {
                 }
             }) { Text("Sign out") }
         } else if (code != null) {
+            // Google's page with the code already filled in: it only asks to check that it matches
+            val activateUrl = "https://www.youtube.com/activate?user_code=" + java.net.URLEncoder.encode(code!!, "UTF-8")
+            fun openSite() = runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(activateUrl)) }
             Text("Sign in to YouTube", style = MaterialTheme.typography.headlineSmall)
-            Text("1.  On your phone or computer, go to  yt.be/activate  (or use the button below)", fontSize = 18.sp)
-            Text("2.  Sign in with your Google account and enter this code:", fontSize = 18.sp)
-            SelectionContainer {
-                Text(code!!, fontSize = 44.sp, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(vertical = 8.dp))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = {
-                    clipboard.setText(AnnotatedString(code!!))
-                    copied = true
-                    runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("https://yt.be/activate")) }
-                }) { Text("Copy code & open sign-in page") }
-                OutlinedButton(onClick = { clipboard.setText(AnnotatedString(code!!)); copied = true }) { Text("Copy code") }
-                if (copied) Text("Copied - paste it with Ctrl+V", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("1.  On this computer: click Open site. On your phone: scan the QR code.", fontSize = 18.sp)
+                    Text("2.  Sign in with your Google account, check the code matches this one, and press Continue:", fontSize = 18.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        SelectionContainer {
+                            Text(code!!, fontSize = 44.sp, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(vertical = 8.dp))
+                        }
+                        Text("Open site", fontSize = 20.sp, color = Accent, fontWeight = FontWeight.SemiBold,
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                            modifier = Modifier.clickable { openSite() }
+                                .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { clipboard.setText(AnnotatedString(code!!)); copied = true }) { Text("Copy code") }
+                        if (copied) Text("Copied - paste it with Ctrl+V", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QrCode(activateUrl, Modifier.size(200.dp))
+                    Text("Scan with your phone's camera", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -254,6 +290,22 @@ fun AccountScreen() {
             }) { Text("Sign in") }
         }
         error?.let { Text("Sign-in failed: $it", color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** [text] as a QR code: black squares on white, with the quiet margin phones need to find it. */
+@Composable
+fun QrCode(text: String, modifier: Modifier = Modifier) {
+    val matrix = remember(text) {
+        com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 2))
+    }
+    androidx.compose.foundation.Canvas(modifier.background(androidx.compose.ui.graphics.Color.White)) {
+        val cell = size.minDimension / matrix.width
+        for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+            if (matrix.get(x, y)) drawRect(androidx.compose.ui.graphics.Color.Black,
+                androidx.compose.ui.geometry.Offset(x * cell, y * cell), androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f))
+        }
     }
 }
 

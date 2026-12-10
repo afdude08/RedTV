@@ -48,6 +48,34 @@ fun main(args: Array<String>) {
             .forEach { println("${it.title} | list=${it.playlistId} | key=${it.reloadPageKey} | type=${it.type}") }.let { true }
         "group" -> service.contentService.getGroupObserve(args.getOrNull(1) ?: "").blockingFirst().let { g ->
             println("${g.title}: ${g.mediaItems?.size} items, e.g. ${g.mediaItems?.firstOrNull()?.title} [${g.mediaItems?.firstOrNull()?.videoId}]"); true }
+        // filtered <options number> <query>: the search code sent and the first results (length, age)
+        "filtered" -> {
+            val opts = args.getOrNull(1)?.toIntOrNull() ?: 0
+            val q = args.drop(2).joinToString(" ")
+            println("   " + Regex("\"params\":\"[^\"]*\"").find(com.liskovsoft.youtubeapi.search.SearchApiHelper.getSearchQuery(q, opts))?.value)
+            service.contentService.getSearchObserve(q, opts).blockingFirst().flatMap { it.mediaItems.orEmpty() }.take(8)
+                .forEach { println("   ${it.durationMs / 1000}s  ${it.isShorts}  ${it.title}  |  ${it.secondTitle}") }
+            true
+        }
+        // more <query>: the second page of results (what loads on scrolling): each one's info line
+        "more" -> {
+            val opts = args.getOrNull(1)?.toIntOrNull()
+            val q = if (opts != null) args.drop(2).joinToString(" ") else rest
+            val g = service.contentService.getSearchObserve(q, opts ?: 0).blockingFirst().first()
+            val next = service.contentService.continueGroupObserve(g).blockingFirst()
+            next.mediaItems.orEmpty().take(6).forEach { println("   author=${it.author}  |  second=${it.secondTitle}  |  ch=${it.channelId}") }
+            true
+        }
+        // groups <options> <query>: every group of the first page, and its items without an info line
+        "groups" -> {
+            val opts = args.getOrNull(1)?.toIntOrNull() ?: 0
+            service.contentService.getSearchObserve(args.drop(2).joinToString(" "), opts).blockingFirst().forEach { g ->
+                val items = g.mediaItems.orEmpty()
+                println("   GROUP '${g.title}' type=${g.type}: ${items.size} items, ${items.count { it.secondTitle.isNullOrBlank() }} without info")
+                items.filter { it.secondTitle.isNullOrBlank() }.take(4).forEach { println("      - ${it.title} | video=${it.videoId} list=${it.playlistId} ch=${it.channelId} type=${it.type} dur=${it.durationMs}") }
+            }
+            true
+        }
         "history" -> service.contentService.historyObserve.blockingFirst().mediaItems.orEmpty().take(12)
             .forEach { println("   [${it.videoId}] ${it.title}  (${it.durationMs / 1000}s)") }.let { true }
         "signin" -> signIn(service)
