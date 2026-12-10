@@ -103,11 +103,7 @@ fun PlayerScreen() {
                         // The channel: click to see all its videos
                         val channelId = Engagement.channelId
                         val author = Engagement.author
-                        if (channelId != null && !author.isNullOrBlank()) Text(
-                            author, color = Accent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { Nav.openChannel(channelId, author) }
-                                .pointerHoverIcon(PointerIcon.Hand),
-                        )
+                        if (channelId != null && !author.isNullOrBlank()) ChannelName(author, channelId, color = Accent, fontSize = 14.sp)
                     }
                     Text(Player.description, fontSize = 12.sp, color = Color(0xFF9A9AA2), modifier = Modifier.padding(horizontal = 8.dp))
                     SubscribeButton()

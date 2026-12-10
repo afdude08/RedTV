@@ -129,6 +129,7 @@ fun main(args: Array<String>) {
         ) {
             LaunchedEffect(Player.fullscreen) { Fullscreen.set(window, Player.fullscreen) }
             // A link from another program: show the window (restore it if minimized) and bring it to the front
+            LaunchedEffect(Unit) { Nav.window = window }
             LaunchedEffect(Nav.focusRequest) {
                 if (Nav.focusRequest == 0) return@LaunchedEffect
                 if (windowState.isMinimized) windowState.isMinimized = false
@@ -172,7 +173,7 @@ fun App() {
         if (!Player.fullscreen) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             Text("SmartTube", color = Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                 modifier = Modifier.padding(vertical = 14.dp))
-            Section.entries.forEach { s ->
+            Section.entries.filter { it != Section.SEARCH }.forEach { s -> // search: the bar at the top
                 NavigationRailItem(
                     selected = section == s && opened.isEmpty() && Player.item == null,
                     onClick = { Player.close(); Nav.section = s; opened.clear() },
@@ -187,6 +188,8 @@ fun App() {
             }
         }
         Column(Modifier.fillMaxSize()) {
+            // The search bar across the top; searching leaves the video or page that's open for the results
+            if (!Player.fullscreen) TopBar { Player.close(); opened.clear(); Nav.section = Section.SEARCH; SearchState.query = it }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val page = opened.lastOrNull()
                 if (Player.item != null) {
@@ -230,7 +233,7 @@ private fun SectionPage(section: Section, onOpen: (MediaItem) -> Unit) {
     }
     val key = "${section.name}:${Engine.accountVersion}"
     when (section) {
-        Section.HOME -> HomeScreen(key, onOpen)
+        Section.HOME -> GroupsScreen(key, rows { it.contentService.homeObserve }, onOpen)
         Section.SEARCH -> SearchScreen(onOpen)
         Section.SUBSCRIPTIONS -> GroupsScreen(key, single { it.contentService.subscriptionsObserve }, onOpen)
         Section.HISTORY -> GroupsScreen(key, single { it.contentService.historyObserve }, onOpen)

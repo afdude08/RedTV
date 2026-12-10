@@ -1,6 +1,14 @@
 package smarttube.app
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.material.icons.filled.History
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,47 +77,67 @@ object SearchState {
     var query by mutableStateOf("")
 }
 
-/** The Search page: the box, and the results of what was searched for. */
-@Composable
-fun SearchScreen(onOpen: (MediaItem) -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        SearchBox({ SearchState.query = it }, Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth(0.6f), autoFocus = true)
-        val query = SearchState.query
-        if (query.isNotEmpty()) {
-            GroupsScreen("search:$query", rows { it.contentService.getSearchObserve(query) }, onOpen, "No results for \"$query\"")
-        } else {
-            Message("Type something and press Enter")
-        }
+/** Searches typed before, newest first (kept in the data folder; each can be removed from the search list). */
+object SearchHistory {
+    private val file = java.io.File(android.content.Context.homeDir(), "search-history.txt")
+    var items by mutableStateOf(runCatching { file.readLines(Charsets.UTF_8).filter { it.isNotBlank() } }.getOrDefault(emptyList()))
+        private set
+
+    fun add(query: String) = save(listOf(query) + items.filterNot { it.equals(query, ignoreCase = true) })
+    fun remove(query: String) = save(items.filterNot { it == query })
+    private fun save(list: List<String>) {
+        items = list.take(100)
+        runCatching { file.parentFile.mkdirs(); file.writeText(items.joinToString("\n"), Charsets.UTF_8) }
     }
 }
 
-/** Home: the search box above the videos. Searching goes to the Search page with the results. */
+/** The Search page: the results of what was searched for in the bar at the top. */
 @Composable
-fun HomeScreen(key: String, onOpen: (MediaItem) -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        SearchBox(
-            { SearchState.query = it; Nav.section = Section.SEARCH },
-            Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp).fillMaxWidth(0.6f),
-        )
-        GroupsScreen(key, rows { it.contentService.homeObserve }, onOpen)
+fun SearchScreen(onOpen: (MediaItem) -> Unit) {
+    val query = SearchState.query
+    if (query.isNotEmpty()) {
+        Column(Modifier.fillMaxSize()) {
+            Text("Results for \"$query\"", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 24.dp, top = 4.dp))
+            GroupsScreen("search:$query", rows { it.contentService.getSearchObserve(query) }, onOpen, "No results for \"$query\"")
+        }
+    } else {
+        Message("Type in the search bar at the top and press Enter")
+    }
+}
+
+/** The bar across the top of every page: the search box, centered. */
+@Composable
+fun TopBar(onSearch: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        SearchBox(onSearch, Modifier.widthIn(max = 720.dp).fillMaxWidth())
     }
 }
 
 /**
- * A search box with YouTube's suggestions for what's typed, in a list under it (pick one with the mouse, or the
- * arrow keys and Enter). A pasted YouTube link opens it, instead of searching for it.
+ * A search box. Clicking it lists past searches (those that match what's typed, each with an X to remove it), then
+ * YouTube's suggestions for what's typed. Pick one with the mouse, or the arrow keys and Enter.
+ * A pasted YouTube link opens it, instead of searching for it.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFocus: Boolean = false) {
     var value by remember { mutableStateOf(TextFieldValue(SearchState.text, TextRange(SearchState.text.length))) }
     var suggestions by remember { mutableStateOf(listOf<String>()) }
     var highlighted by remember { mutableStateOf(-1) }
-    var open by remember { mutableStateOf(false) } // the list shows (typing opens it; searching or Escape closes it)
+    var open by remember { mutableStateOf(false) } // the list shows (clicking or typing opens it; searching or Escape closes it)
     var focused by remember { mutableStateOf(false) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     if (autoFocus) LaunchedEffect(Unit) { focus.requestFocus() }
+    // Another box (or a link) changed the search: show it here too
+    LaunchedEffect(SearchState.text) {
+        if (SearchState.text != value.text) value = TextFieldValue(SearchState.text, TextRange(SearchState.text.length))
+    }
 
     // YouTube's suggestions, once typing pauses
     LaunchedEffect(value.text, open) {
@@ -124,11 +152,17 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
         highlighted = -1
     }
 
+    // Past searches first: all of the latest when nothing is typed, else those containing what's typed
+    val typed = value.text.trim()
+    val past = SearchHistory.items.filter { typed.isEmpty() || it.contains(typed, ignoreCase = true) }.take(if (typed.isEmpty()) 10 else 5)
+    val entries = past.map { it to true } + suggestions.filterNot { s -> past.any { it.equals(s, ignoreCase = true) } }.map { it to false }
+
     fun search(text: String) {
         val q = text.trim()
         if (q.isEmpty()) return
         value = TextFieldValue(q, TextRange(q.length))
         SearchState.text = q
+        SearchHistory.add(q)
         open = false
         onSearch(q)
     }
@@ -140,7 +174,7 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
                 if (v.text != value.text && Links.parse(v.text) != null && Nav.openLink(v.text)) {
                     value = TextFieldValue(""); SearchState.text = ""; return@OutlinedTextField
                 }
-                if (v.text != value.text) open = true
+                if (v.text != value.text) { open = true; highlighted = -1 }
                 value = v
                 SearchState.text = v.text
             },
@@ -148,7 +182,7 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
             placeholder = { Text("Search YouTube, or paste a YouTube link") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = if (value.text.isEmpty()) null else {
-                { IconButton(onClick = { value = TextFieldValue(""); SearchState.text = ""; focus.requestFocus() }) { Icon(Icons.Default.Close, "Clear") } }
+                { IconButton(onClick = { value = TextFieldValue(""); SearchState.text = ""; open = true; focus.requestFocus() }) { Icon(Icons.Default.Close, "Clear") } }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search(value.text) }),
@@ -156,21 +190,23 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
             modifier = Modifier.fillMaxWidth()
                 .onSizeChanged { size = it }
                 .focusRequester(focus)
+                .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { open = true }
                 .onFocusChanged { f ->
                     focused = f.isFocused
-                    // Leaving the box closes the list (a moment later, so a click on a suggestion still counts)
-                    if (!f.isFocused) scope.launch { delay(250); if (!focused) open = false }
+                    if (f.isFocused) open = true
+                    // Leaving the box closes the list (a moment later, so a click in the list still counts)
+                    else scope.launch { delay(250); if (!focused) open = false }
                 }
                 .onPreviewKeyEvent {
                     if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    val showing = open && suggestions.isNotEmpty()
+                    val showing = open && entries.isNotEmpty()
                     when (it.key) {
                         Key.Enter, Key.NumPadEnter -> {
-                            search(if (showing && highlighted in suggestions.indices) suggestions[highlighted] else value.text); true
+                            search(if (showing && highlighted in entries.indices) entries[highlighted].first else value.text); true
                         }
                         Key.DirectionDown -> {
                             if (!open) { open = true; true }
-                            else if (showing) { highlighted = (highlighted + 1).coerceAtMost(suggestions.lastIndex); true } else false
+                            else if (showing) { highlighted = (highlighted + 1).coerceAtMost(entries.lastIndex); true } else false
                         }
                         Key.DirectionUp -> if (showing) { highlighted = (highlighted - 1).coerceAtLeast(-1); true } else false
                         Key.Escape -> if (open) { open = false; true } else false
@@ -178,9 +214,14 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
                     }
                 },
         )
-        if (open && suggestions.isNotEmpty()) {
+        if (open && focused && entries.isNotEmpty()) {
             val width = with(LocalDensity.current) { size.width.toDp() }
             Popup(offset = IntOffset(0, size.height + 4), properties = PopupProperties(focusable = false)) {
+                // The list is its own small window: it mustn't take the keyboard from the search box
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    Nav.searchListOpen = true
+                    onDispose { Nav.searchListOpen = false }
+                }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -188,19 +229,19 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
                     modifier = Modifier.width(width),
                 ) {
                     Column(Modifier.padding(vertical = 6.dp)) {
-                        val typed = value.text.trim()
-                        suggestions.forEachIndexed { i, s ->
+                        entries.forEachIndexed { i, (s, isPast) ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth()
                                     .background(if (i == highlighted) Color(0x22FFFFFF) else Color.Transparent)
                                     .clickable { search(s) }
                                     .pointerHoverIcon(PointerIcon.Hand)
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(start = 16.dp, end = 4.dp)
+                                    .heightIn(min = 38.dp),
                             ) {
-                                Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp))
-                                // What was typed plain, the rest of the suggestion in bold (like YouTube)
+                                Icon(if (isPast) Icons.Default.History else Icons.Default.Search, null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                // What was typed plain, the rest in bold (like YouTube); past searches in the accent color
                                 Text(
                                     buildAnnotatedString {
                                         if (typed.isNotEmpty() && s.startsWith(typed, ignoreCase = true)) {
@@ -208,9 +249,14 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
                                             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(s.substring(typed.length)) }
                                         } else append(s)
                                     },
+                                    color = if (isPast) Accent else Color.Unspecified,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(start = 14.dp),
+                                    modifier = Modifier.weight(1f).padding(start = 14.dp),
                                 )
+                                if (isPast) IconButton(
+                                    onClick = { SearchHistory.remove(s); highlighted = -1; focus.requestFocus() },
+                                    modifier = Modifier.size(34.dp),
+                                ) { Icon(Icons.Default.Close, "Remove from search history", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp)) }
                             }
                         }
                     }

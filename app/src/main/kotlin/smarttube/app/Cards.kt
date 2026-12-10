@@ -3,6 +3,7 @@ package smarttube.app
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -127,7 +128,20 @@ fun MediaCard(item: MediaItem, onOpen: (MediaItem) -> Unit, modifier: Modifier =
             modifier = Modifier.padding(top = 8.dp),
         )
         val second = item.secondTitle?.toString()?.takeIf { it.isNotBlank() } ?: item.author
-        if (!second.isNullOrBlank()) {
+        // The uploader: the line starts with their name ("Dolly Parton • 3.2M views • 3 months ago")
+        val author = (item.author ?: second)?.substringBefore(" • ")?.substringBefore(" · ")?.trim()?.takeIf { it.isNotBlank() }
+        if (!isChannel && author != null && (item.channelId != null || item.videoId != null)) {
+            ChannelName(author, item.channelId, item.videoId, Modifier.padding(top = 2.dp))
+            // The rest of the line (views, date) without the name again
+            val rest = second?.removePrefix(author)?.trimStart(' ', '•', '·')?.takeIf { it.isNotBlank() && second != author }
+            if (rest != null) Text(
+                rest,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else if (!second.isNullOrBlank()) {
             Text(
                 second,
                 style = MaterialTheme.typography.bodySmall,
@@ -138,6 +152,25 @@ fun MediaCard(item: MediaItem, onOpen: (MediaItem) -> Unit, modifier: Modifier =
             )
         }
     }
+}
+
+/** A channel's name that opens the channel (found from [videoId] when the channel's id isn't known) (white and underlined under the mouse, like YouTube). */
+@Composable
+fun ChannelName(name: String, channelId: String?, videoId: String? = null, modifier: Modifier = Modifier, color: Color = Color.Unspecified, fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Text(
+        name,
+        style = MaterialTheme.typography.bodySmall,
+        fontSize = fontSize,
+        color = if (hovered) Color.White else if (color != Color.Unspecified) color else MaterialTheme.colorScheme.onSurfaceVariant,
+        textDecoration = if (hovered) androidx.compose.ui.text.style.TextDecoration.Underline else null,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.hoverable(hover)
+            .clickable { if (channelId != null) Nav.openChannel(channelId, name) else if (videoId != null) Nav.openChannelOf(videoId, name) }
+            .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand),
+    )
 }
 
 fun formatDuration(ms: Long): String {
