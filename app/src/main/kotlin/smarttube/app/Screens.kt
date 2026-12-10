@@ -27,6 +27,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -82,7 +85,18 @@ fun MediaGroup.cards(): List<MediaItem> =
     else mediaItems.orEmpty().filter { it.worthACard() }
 
 fun MediaItem.worthACard(): Boolean =
-    (!title.isNullOrBlank() || videoId != null || channelId != null || playlistId != null) && !(Settings.hideShorts && isShorts)
+    (!title.isNullOrBlank() || videoId != null || channelId != null || playlistId != null) && !(Settings.hideShorts && isShorts) &&
+        !(type != MediaItem.TYPE_CHANNEL && fromHiddenChannel()) &&
+        !(videoId != null && videoId in Settings.notInterested)
+
+/** By a hidden channel: its id when the card has it, else the channel's name at the start of its line. */
+private fun MediaItem.fromHiddenChannel(): Boolean {
+    val hidden = Settings.hiddenChannels
+    if (hidden.isEmpty()) return false
+    channelId?.let { return it in hidden }
+    val name = (author ?: secondTitle?.toString())?.substringBefore(" • ")?.substringBefore(" · ")?.trim() ?: return false
+    return hidden.values.any { it.equals(name, ignoreCase = true) }
+}
 
 /**
  * How long ago a video came out, in seconds, from its line ("1.2M views • 3 years ago", "Streamed 5 days ago");
@@ -217,8 +231,34 @@ fun AccountScreen() {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
 
-    Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (account != null) {
+    // Signing in: shows the code, then waits until it has been entered (also for adding a second account)
+    fun signIn() {
+        busy = true; error = null
+        scope.launch {
+            try {
+                val s = Engine.service()
+                val before = withContext(Dispatchers.IO) { s.signInService.accounts.orEmpty().size }
+                // Emits the code, then completes once the user has signed in
+                s.signInService.signInObserve().asFlow().collect { code = it }
+                withContext(Dispatchers.IO) {
+                    val deadline = System.currentTimeMillis() + 15_000
+                    while ((s.signInService.selectedAccount == null || s.signInService.accounts.orEmpty().size <= before) &&
+                        System.currentTimeMillis() < deadline) Thread.sleep(200)
+                }
+                Engine.refreshAccount(s)
+            } catch (e: Throwable) {
+                error = e.message ?: e.toString()
+            }
+            code = null; busy = false
+        }
+    }
+    // The accounts signed in on this computer (the one in use first), reloaded when it changes
+    val accounts by produceState(emptyList<com.liskovsoft.mediaserviceinterfaces.oauth.Account>(), Engine.accountVersion) {
+        value = withContext(Dispatchers.IO) { runCatching { Engine.service().signInService.accounts.orEmpty() }.getOrDefault(emptyList()) }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (account != null && code == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Thumbnail(account.avatarImageUrl, Modifier.size(72.dp).clip(CircleShape))
                 Spacer(Modifier.width(20.dp))
@@ -227,13 +267,41 @@ fun AccountScreen() {
                     account.email?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-            OutlinedButton(onClick = {
-                scope.launch {
-                    val s = Engine.service()
-                    withContext(Dispatchers.IO) { s.signInService.accounts.orEmpty().forEach { s.signInService.removeAccount(it) } }
-                    Engine.refreshAccount(s)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(enabled = !busy, onClick = { signIn() }) { Text("Add another account") }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val s = Engine.service()
+                        withContext(Dispatchers.IO) {
+                            s.signInService.selectedAccount?.let { s.signInService.removeAccount(it) }
+                            // Another account left: use that one
+                            if (s.signInService.selectedAccount == null) s.signInService.accounts.orEmpty().firstOrNull()?.let { s.signInService.selectAccount(it) }
+                        }
+                        Engine.refreshAccount(s)
+                    }
+                }) { Text(if (accounts.size > 1) "Sign out of this account" else "Sign out") }
+            }
+            val others = accounts.filter { it.id != account.id || it.name != account.name }
+            if (others.isNotEmpty()) {
+                Text("Switch account", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                others.forEach { other ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Thumbnail(other.avatarImageUrl, Modifier.size(40.dp).clip(CircleShape))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.width(320.dp)) {
+                            Text(other.name ?: "Account")
+                            other.email?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp) }
+                        }
+                        Button(onClick = {
+                            scope.launch {
+                                val s = Engine.service()
+                                withContext(Dispatchers.IO) { s.signInService.selectAccount(other) }
+                                Engine.refreshAccount(s)
+                            }
+                        }) { Text("Switch") }
+                    }
                 }
-            }) { Text("Sign out") }
+            }
         } else if (code != null) {
             // Google's page with the code already filled in: it only asks to check that it matches
             val activateUrl = "https://www.youtube.com/activate?user_code=" + java.net.URLEncoder.encode(code!!, "UTF-8")
@@ -270,24 +338,7 @@ fun AccountScreen() {
         } else {
             Text("Not signed in", style = MaterialTheme.typography.headlineSmall)
             Text("Sign in to see your subscriptions, history and recommendations.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(enabled = !busy, onClick = {
-                busy = true; error = null
-                scope.launch {
-                    try {
-                        val s = Engine.service()
-                        // Emits the code, then completes once the user has signed in
-                        s.signInService.signInObserve().asFlow().collect { code = it }
-                        withContext(Dispatchers.IO) {
-                            val deadline = System.currentTimeMillis() + 15_000
-                            while (s.signInService.selectedAccount == null && System.currentTimeMillis() < deadline) Thread.sleep(200)
-                        }
-                        Engine.refreshAccount(s)
-                    } catch (e: Throwable) {
-                        error = e.message ?: e.toString()
-                    }
-                    code = null; busy = false
-                }
-            }) { Text("Sign in") }
+            Button(enabled = !busy, onClick = { signIn() }) { Text("Sign in") }
         }
         error?.let { Text("Sign-in failed: $it", color = MaterialTheme.colorScheme.error) }
     }

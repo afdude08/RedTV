@@ -160,3 +160,51 @@ private fun CommentRow(c: CommentItem, small: Boolean = false) {
         }
     }
 }
+
+/** A live stream's chat beside the video: the newest messages at the bottom, as they come in (the last 200). */
+@Composable
+fun LiveChatPanel(modifier: Modifier = Modifier) {
+    val key = Engagement.liveChatKey ?: return
+    val messages = remember(key) { mutableStateListOf<com.liskovsoft.mediaserviceinterfaces.data.ChatItem>() }
+    var failed by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        runCatching {
+            Engine.service().liveChatService.openLiveChatObserve(key).asFlow().collect { c ->
+                if (!c.message.isNullOrBlank() && messages.none { it.id != null && it.id == c.id }) {
+                    messages += c
+                    if (messages.size > 200) messages.removeRange(0, messages.size - 200)
+                }
+            }
+        }.onFailure { if (it !is kotlinx.coroutines.CancellationException) { System.err.println("LiveChat: $it"); failed = true } }
+    }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Follow the newest message, unless the chat has been scrolled up to read
+    LaunchedEffect(messages.size) {
+        val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (messages.isNotEmpty() && last >= messages.size - 4) list.scrollToItem(messages.size - 1)
+    }
+    Column(modifier.background(Color(0xFF141417))) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp)) {
+            Text("Live chat", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            IconButton(onClick = { Engagement.showComments = false }) { Icon(Icons.Default.Close, "Close chat", tint = Color.White) }
+        }
+        if (messages.isEmpty()) Text(if (failed) "Couldn't open the chat" else "Waiting for messages...", color = Dim, modifier = Modifier.padding(16.dp))
+        LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(messages.size) { i ->
+                val c = messages[i]
+                Row(Modifier.padding(horizontal = 16.dp)) {
+                    Thumbnail(c.authorPhoto, Modifier.size(24.dp).clip(CircleShape))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = Dim, fontWeight = FontWeight.SemiBold)); append(c.authorName.orEmpty()); pop()
+                            append("  ")
+                            append(c.message.orEmpty())
+                        },
+                        color = Color.White, fontSize = 13.sp,
+                    )
+                }
+            }
+        }
+    }
+}

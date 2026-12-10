@@ -64,6 +64,22 @@ object Settings {
     /** Shorts left out everywhere: Home, Subscriptions, search results, channels... */
     var hideShorts by mutableStateOf(props.getProperty("hideShorts")?.toBoolean() ?: false)
         private set
+    /** DeArrow: titles and thumbnails written by its community in place of clickbait ones. */
+    var deArrow by mutableStateOf(props.getProperty("deArrow")?.toBoolean() ?: false)
+        private set
+    /** A notice when a channel you're subscribed to posts a video (checked every 15 minutes while RedTV is open). */
+    var newVideoAlerts by mutableStateOf(props.getProperty("newVideoAlerts")?.toBoolean() ?: true)
+        private set
+    /** Phones linked with a TV code can send videos here and control the player (YouTube's "Watch on TV"). */
+    var phoneRemote by mutableStateOf(props.getProperty("phoneRemote")?.toBoolean() ?: false)
+        private set
+    /** Channels whose videos are left out everywhere: id -> name (kept in hidden-channels.txt). */
+    var hiddenChannels by mutableStateOf(loadHidden())
+        private set
+    /** Videos marked "Not interested" this session (YouTube remembers them; this hides them at once). */
+    var notInterested by mutableStateOf(setOf<String>())
+        private set
+
     /** The kinds of segments skipped (SponsorBlock's categories). */
     var sponsorCategories by mutableStateOf(
         props.getProperty("sponsorCategories")?.split(',')?.filter { it.isNotBlank() }?.toSet()
@@ -78,6 +94,22 @@ object Settings {
     fun updateCaptionLanguage(v: String) { captionLanguage = v; save("captionLanguage", v) }
     fun updateSponsorBlock(v: Boolean) { sponsorBlock = v; save("sponsorBlock", v) }
     fun updateHideShorts(v: Boolean) { hideShorts = v; save("hideShorts", v) }
+    fun updateDeArrow(v: Boolean) { deArrow = v; save("deArrow", v) }
+    fun updateNewVideoAlerts(v: Boolean) { newVideoAlerts = v; save("newVideoAlerts", v); Alerts.restart() }
+    fun updatePhoneRemote(v: Boolean) { phoneRemote = v; save("phoneRemote", v); Remote.restart() }
+    fun hideChannel(id: String, name: String) { hiddenChannels = hiddenChannels + (id to name); saveHidden() }
+    fun unhideChannel(id: String) { hiddenChannels = hiddenChannels - id; saveHidden() }
+    fun markNotInterested(videoId: String) { notInterested = notInterested + videoId }
+
+    private val hiddenFile = File(android.content.Context.homeDir(), "hidden-channels.txt")
+    private fun loadHidden(): Map<String, String> = runCatching {
+        hiddenFile.readLines().mapNotNull { l -> l.split('\t', limit = 2).takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }.toMap()
+    }.getOrDefault(emptyMap())
+    @Synchronized
+    private fun saveHidden() {
+        runCatching { hiddenFile.writeText(hiddenChannels.entries.joinToString("") { "${it.key}\t${it.value.replace('\n', ' ')}\n" }) }
+            .onFailure { System.err.println("Settings: couldn't save hidden channels: $it") }
+    }
     fun updateSponsorCategory(category: String, on: Boolean) {
         sponsorCategories = if (on) sponsorCategories + category else sponsorCategories - category
         save("sponsorCategories", sponsorCategories.joinToString(","))
@@ -154,6 +186,12 @@ fun SettingsScreen() {
         Heading("Videos")
         Toggle("Hide Shorts", "Leave Shorts out of Home, Subscriptions, search results and channels", Settings.hideShorts, Settings::updateHideShorts)
 
+        Toggle("DeArrow: better titles and thumbnails", "Titles and thumbnails written by DeArrow's community in place of clickbait ones (dearrow.ajay.app)", Settings.deArrow, Settings::updateDeArrow)
+        Toggle("New-video alerts", "A notice in the corner of the screen when a channel you're subscribed to posts a video (while RedTV is open)", Settings.newVideoAlerts, Settings::updateNewVideoAlerts)
+        HiddenChannels()
+
+        PhoneRemoteSettings()
+
         Heading("Captions")
         Toggle("Show captions", "On every video that has them (the CC button in the player changes it for one video)", Settings.captionsOn, Settings::updateCaptionsOn)
         Choice(
@@ -223,6 +261,43 @@ private fun LinksSettings() {
         message?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     Text("Or copy a YouTube link and press Ctrl+V in RedTV.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** The channels hidden with "Hide this channel", each with a button to show it again. */
+@Composable
+private fun HiddenChannels() {
+    val hidden = Settings.hiddenChannels
+    if (hidden.isEmpty()) return
+    Text("Hidden channels", modifier = Modifier.padding(top = 6.dp))
+    hidden.entries.sortedBy { it.value.lowercase() }.forEach { (id, name) ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(start = 12.dp)) {
+            Text(name, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            androidx.compose.material3.TextButton(onClick = { Settings.unhideChannel(id) }) { Text("Show again") }
+        }
+    }
+}
+
+/** Phone as a remote: link the YouTube app on a phone with a TV code, then send videos here from it. */
+@Composable
+private fun PhoneRemoteSettings() {
+    Heading("Phone remote")
+    Toggle("Use your phone as a remote", "Pick videos in the YouTube app on your phone and play them here; pause, seek and change the volume from the phone",
+        Settings.phoneRemote, Settings::updatePhoneRemote)
+    if (!Settings.phoneRemote) return
+    val code = Remote.pairingCode
+    val hint = Modifier.widthIn(max = 720.dp)
+    listOf(
+        "1. In the YouTube app on your phone: tap your picture, then Settings > Watch on TV > Link with TV code.",
+        "2. Type in this code and tap Link:",
+    ).forEach { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = hint.padding(start = 8.dp)) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+        Text(code ?: "Getting a code...", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Accent)
+        Spacer(Modifier.width(16.dp))
+        OutlinedButton(onClick = { Remote.newCode() }) { Text("New code") }
+    }
+    Text("3. Then tap the cast button in the YouTube app and pick ${Remote.screenName}. The phone stays linked.",
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = hint.padding(start = 8.dp))
+    Remote.connected?.let { Text("Connected: $it", fontSize = 12.sp, color = Accent, modifier = Modifier.padding(start = 8.dp)) }
 }
 
 @Composable

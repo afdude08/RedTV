@@ -65,6 +65,8 @@ object Player {
     var volume by mutableIntStateOf(100)
         private set
     var fullscreen by mutableStateOf(false)
+    /** The mini player: a small window in the corner of the screen, on top of the others. */
+    var mini by mutableStateOf(false)
     /** A live stream (played from YouTube's HLS stream; no seek bar, qualities are its HLS variants). */
     var live by mutableStateOf(false)
         private set
@@ -645,6 +647,7 @@ object Player {
         if (screenOff) turnScreenOff(false, resume = false) // the next video with its picture
         item = null
         fullscreen = false
+        mini = false
         playing = false
         status = ""
         worker.execute { stopStream(); info = null }

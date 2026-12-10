@@ -78,6 +78,36 @@ fun main(args: Array<String>) {
         }
         "history" -> service.contentService.historyObserve.blockingFirst().mediaItems.orEmpty().take(12)
             .forEach { println("   [${it.videoId}] ${it.title}  (${it.durationMs / 1000}s)") }.let { true }
+        "pair" -> {
+            val rc = service.remoteControlService
+            println("Pairing code: " + rc.pairingCode)
+            val secs = args.getOrNull(1)?.toLongOrNull() ?: 0
+            if (secs > 0) {
+                val d = rc.commandObserve.subscribe({ c -> println("  command type=${c.type} video=${c.videoId} t=${c.currentTimeMs} device=${c.deviceName}") }, { println("  error: $it") })
+                Thread.sleep(secs * 1000); d.dispose()
+            }
+            true
+        }
+        "notifications" -> service.notificationsService.notificationItems?.mediaItems.orEmpty().take(10)
+            .forEach { println("   [${it.videoId}] ${it.title} | ${it.secondTitle}") }.let { true }
+        "dearrow" -> service.mediaItemService.getDeArrowDataObserve(args.drop(1)).blockingIterable()
+            .forEach { println("   ${it.videoId}: ${it.title} | ${it.thumbnailUrl}") }.let { true }
+        "plinfo" -> service.mediaItemService.getPlaylistsInfo(args.getOrNull(1) ?: "").orEmpty()
+            .forEach { println("   [${it.playlistId}] ${it.title} selected=${it.isSelected} size=${it.size}") }.let { true }
+        "accounts" -> service.signInService.accounts.orEmpty()
+            .forEach { println("   ${it.id} ${it.name} selected=${it.isSelected}") }.let { true }
+        "chat" -> {
+            val arg = args.drop(1).joinToString(" ")
+            val vid = if (arg.length == 11 && ' ' !in arg) arg else service.contentService.getSearchObserve(arg, 4096).blockingFirst()
+                .flatMap { it.mediaItems.orEmpty() }.first { it.isLive }.also { println("live: [${it.videoId}] ${it.title}") }.videoId
+            val md = service.mediaItemService.getMetadata(vid)
+            println("live=${md?.isLive} chatKey=${md?.liveChatKey?.take(40)}")
+            md?.liveChatKey?.let { key ->
+                val d = service.liveChatService.openLiveChatObserve(key).subscribe({ c -> println("  ${c.authorName}: ${c.message}") }, { println("  error: $it") })
+                Thread.sleep(15_000); d.dispose()
+            }
+            true
+        }
         "signin" -> signIn(service)
         "account" -> showAccount(service)
         "signout" -> signOut(service)

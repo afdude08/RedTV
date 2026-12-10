@@ -15,6 +15,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ClosedCaptionOff
@@ -92,9 +96,12 @@ fun PlayerScreen() {
         Power.keepSystemAwake(keepAwake)
         onDispose { Power.keepSystemAwake(false) }
     }
+    // One layout for the full and mini player: mpv draws into the video panel's window, and a new panel would be a
+    // new window (the picture would stop)
+    val mini = Player.mini
     Row(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            if (!Player.fullscreen) {
+            if (!Player.fullscreen && !mini) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp, end = 8.dp)) {
                     IconButton(onClick = { Player.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
                     Column(Modifier.weight(1f)) {
@@ -108,19 +115,75 @@ fun PlayerScreen() {
                     Text(Player.description, fontSize = 12.sp, color = Color(0xFF9A9AA2), modifier = Modifier.padding(horizontal = 8.dp))
                     SubscribeButton()
                     RatingButtons()
+                    SaveButton()
                     TextButton(onClick = { Engagement.showComments = !Engagement.showComments }) {
                         Icon(Icons.Outlined.ChatBubbleOutline, null, tint = Color.White, modifier = Modifier.padding(end = 6.dp))
-                        Text("Comments", color = Color.White)
+                        Text(if (Player.live) "Live chat" else "Comments", color = Color.White)
                     }
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 SwingPanel(background = Color.Black, modifier = Modifier.fillMaxSize(), factory = { Player.canvas })
             }
-            if (!Player.screenOff) Controls()
-            if (!Player.fullscreen) DescriptionBox()
+            if (mini) MiniControls() else if (!Player.screenOff) Controls()
+            if (!Player.fullscreen && !mini) DescriptionBox()
         }
-        if (Engagement.showComments && !Player.fullscreen) CommentsPanel(Modifier.width(400.dp).fillMaxHeight())
+        if (Engagement.showComments && !Player.fullscreen && !mini) {
+            if (Player.live && Engagement.liveChatKey != null) LiveChatPanel(Modifier.width(400.dp).fillMaxHeight())
+            else CommentsPanel(Modifier.width(400.dp).fillMaxHeight())
+        }
+    }
+}
+
+/** Save: to Watch Later, or to one of your playlists. */
+@Composable
+private fun SaveButton() {
+    val videoId = Player.item?.videoId ?: return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = Color.White, modifier = Modifier.padding(end = 6.dp))
+            Text("Save", color = Color.White)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Watch Later") }, onClick = { open = false; Library.watchLater(videoId) })
+            DropdownMenuItem(text = { Text("Save to playlist...") }, onClick = { open = false; Library.saveToPlaylist(videoId, Player.title) })
+        }
+    }
+}
+
+/**
+ * The mini player: the window shrinks to a small one in the corner of the screen that stays on top of other
+ * windows, with only the video and a few controls. The button with the arrows makes it big again.
+ */
+@Composable
+private fun MiniControls() {
+    run {
+        Column(Modifier.fillMaxWidth().background(Color(0xFF0E0E10)).padding(horizontal = 4.dp)) {
+            if (!Player.live) {
+                val duration = Player.durationMs.coerceAtLeast(1)
+                var dragging by remember { mutableStateOf<Float?>(null) }
+                Slider(
+                    value = dragging ?: (Player.positionMs.toFloat() / duration).coerceIn(0f, 1f),
+                    onValueChange = { dragging = it },
+                    onValueChangeFinished = { dragging?.let { Player.seekTo((it * duration).toLong()) }; dragging = null },
+                    colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Color(0x44FFFFFF)),
+                    modifier = Modifier.fillMaxWidth().height(24.dp),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { Player.seekBy(-10_000) }) { Icon(Icons.Default.Replay10, "Back 10 seconds", tint = Color.White) }
+                IconButton(onClick = { Player.togglePause() }) {
+                    Icon(if (Player.ended) Icons.Default.Replay else if (Player.playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pause", tint = Color.White)
+                }
+                IconButton(onClick = { Player.seekBy(10_000) }) { Icon(Icons.Default.Forward10, "Forward 10 seconds", tint = Color.White) }
+                Text(if (Player.live) "LIVE" else formatDuration(Player.positionMs), color = Color.White, fontSize = 12.sp)
+                Text(Player.title, color = Color(0xFFB0B0B8), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                IconButton(onClick = { Player.mini = false }) { Icon(Icons.Default.OpenInFull, "Back to the full window", tint = Color.White) }
+                IconButton(onClick = { Player.close() }) { Icon(Icons.Default.Close, "Close the video", tint = Color.White) }
+            }
+        }
     }
 }
 
@@ -206,6 +269,9 @@ private fun Controls() {
                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x44FFFFFF)),
                 modifier = Modifier.width(110.dp),
             )
+            if (!Player.fullscreen) IconButton(onClick = { Player.mini = true }) {
+                Icon(Icons.Default.PictureInPictureAlt, "Mini player (small window on top)", tint = Color.White)
+            }
             IconButton(onClick = { Player.fullscreen = !Player.fullscreen }) {
                 Icon(if (Player.fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, "Fullscreen", tint = Color.White)
             }

@@ -98,6 +98,8 @@ fun main(args: Array<String>) {
     if (System.getProperty("smarttube.log") == null) System.setProperty("smarttube.log", "i")
     logToFile()
     Engine.start()
+    Alerts.restart()
+    Remote.restart()
     application {
         // Open where it was last closed (if that's still on a screen), else centered
         val windowState = remember {
@@ -113,7 +115,7 @@ fun main(args: Array<String>) {
         var normalPlace by remember { mutableStateOf(Settings.windowPlace()) }
         LaunchedEffect(windowState) {
             snapshotFlow { Triple(windowState.placement, windowState.position, windowState.size) }.collect { (placement, pos, size) ->
-                if (placement == WindowPlacement.Floating && !Player.fullscreen && pos.isSpecified)
+                if (placement == WindowPlacement.Floating && !Player.fullscreen && !Player.mini && pos.isSpecified)
                     normalPlace = Settings.WindowPlace(pos.x.value, pos.y.value, size.width.value, size.height.value, false)
             }
         }
@@ -127,7 +129,8 @@ fun main(args: Array<String>) {
             state = windowState,
             onPreviewKeyEvent = { pasteLink(it) || playerKeys(it) },
         ) {
-            LaunchedEffect(Player.fullscreen) { Fullscreen.set(window, Player.fullscreen) }
+            LaunchedEffect(Player.fullscreen) { if (Player.fullscreen) Player.mini = false; Fullscreen.set(window, Player.fullscreen) }
+            MiniWindow(window, windowState)
             // A link from another program: show the window (restore it if minimized) and bring it to the front
             LaunchedEffect(Unit) { Nav.window = window }
             LaunchedEffect(Nav.focusRequest) {
@@ -170,7 +173,7 @@ fun App() {
     }
 
     Row(Modifier.fillMaxSize()) {
-        if (!Player.fullscreen) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        if (!Player.fullscreen && !Player.mini) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             Text("RedTV", color = Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                 modifier = Modifier.padding(vertical = 14.dp))
             Section.entries.filter { it != Section.SEARCH }.forEach { s -> // search: the bar at the top
@@ -189,7 +192,7 @@ fun App() {
         }
         Column(Modifier.fillMaxSize()) {
             // The search bar across the top; searching leaves the video or page that's open for the results
-            if (!Player.fullscreen) TopBar { Player.close(); opened.clear(); Nav.section = Section.SEARCH; SearchState.query = it }
+            if (!Player.fullscreen && !Player.mini) TopBar { Player.close(); opened.clear(); Nav.section = Section.SEARCH; SearchState.query = it }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val page = opened.lastOrNull()
                 if (Player.item != null) {
@@ -209,7 +212,36 @@ fun App() {
                     SectionPage(section, onOpen)
                 }
             }
-            NoticeBar()
+            if (!Player.mini) NoticeBar()
+        }
+    }
+    SaveToPlaylistDialog()
+}
+
+/**
+ * The mini player: the window becomes a small one in the bottom right corner of its screen, on top of other
+ * windows; back to where and how big it was when the mini player is closed.
+ */
+@Composable
+private fun MiniWindow(window: java.awt.Window, state: WindowState) {
+    var before by remember { mutableStateOf<Triple<WindowPlacement, WindowPosition, DpSize>?>(null) }
+    LaunchedEffect(Player.mini) {
+        if (Player.mini) {
+            before = Triple(state.placement, state.position, state.size)
+            state.placement = WindowPlacement.Floating
+            val gc = window.graphicsConfiguration
+            val area = gc.bounds.let { b ->
+                val i = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(gc)
+                java.awt.Rectangle(b.x + i.left, b.y + i.top, b.width - i.left - i.right, b.height - i.top - i.bottom)
+            }
+            val w = 480; val h = 270 + 96 // the video at 16:9, its controls and the title bar
+            state.size = DpSize(w.dp, h.dp)
+            state.position = WindowPosition((area.x + area.width - w - 16).dp, (area.y + area.height - h - 16).dp)
+            window.isAlwaysOnTop = true
+        } else {
+            window.isAlwaysOnTop = false
+            before?.let { (placement, position, size) -> state.size = size; state.position = position; state.placement = placement }
+            before = null
         }
     }
 }

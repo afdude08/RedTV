@@ -92,7 +92,7 @@ object Nav {
         return true
     }
 
-    private fun openVideo(videoId: String, playlistId: String?, startMs: Long) {
+    fun openVideo(videoId: String, playlistId: String?, startMs: Long) {
         val item = YouTubeMediaItem().apply { setVideoId(videoId); playlistId?.let { setPlaylistId(it) } }
         javax.swing.SwingUtilities.invokeLater { Player.open(item, startMs) }
     }

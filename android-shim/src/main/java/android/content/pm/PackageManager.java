@@ -24,6 +24,8 @@ public class PackageManager {
         info.packageName = packageName;
         info.versionName = sVersionName;
         info.versionCode = sVersionCode;
+        info.applicationInfo = new ApplicationInfo();
+        info.applicationInfo.packageName = packageName;
         return info;
     }
 

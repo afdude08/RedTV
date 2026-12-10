@@ -9,4 +9,9 @@ public class ApplicationInfo {
     public int flags;
     public int targetSdkVersion = 34;
     public int minSdkVersion = 21;
+
+    /** The app's name, as shown to people (e.g. to a phone casting to it). */
+    public CharSequence loadLabel(PackageManager pm) {
+        return "RedTV";
+    }
 }

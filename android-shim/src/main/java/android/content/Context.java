@@ -61,6 +61,12 @@ public class Context {
         }
     }
 
+    private static final ContentResolver sResolver = new ContentResolver();
+
+    public ContentResolver getContentResolver() {
+        return sResolver;
+    }
+
     public static synchronized File homeDir() {
         if (sHome == null) {
             String custom = System.getProperty("smarttube.home");
@@ -82,7 +88,6 @@ public class Context {
     public AssetManager getAssets() { return assets; }
     public PackageManager getPackageManager() { return packageManager; }
     public Object getSystemService(String name) { return null; }
-    public Object getContentResolver() { return null; }
 
     public SharedPreferences getSharedPreferences(String name, int mode) {
         return FileSharedPreferences.get(new File(new File(homeDir(), "shared_prefs"), name + ".properties"));

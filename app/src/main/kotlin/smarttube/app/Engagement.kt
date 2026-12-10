@@ -27,6 +27,9 @@ object Engagement {
     var commentsKey by mutableStateOf<String?>(null)
         private set
     var showComments by mutableStateOf(false)
+    /** A live stream's chat (null: not live, chat turned off, or not loaded yet). */
+    var liveChatKey by mutableStateOf<String?>(null)
+        private set
     /** The channel's id and name, and whether the signed-in account is subscribed to it. */
     var channelId by mutableStateOf<String?>(null)
         private set
@@ -56,7 +59,7 @@ object Engagement {
     fun load(media: MediaItem) {
         item = media
         likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
-        likeCount = null; dislikeCount = null; commentsKey = null
+        likeCount = null; dislikeCount = null; commentsKey = null; liveChatKey = null
         channelId = media.channelId; author = media.author; subscribed = false; nextVideo = null; chapters = emptyList()
         description = null; viewCount = null; publishedDate = null
         job?.cancel()
@@ -69,6 +72,7 @@ object Engagement {
             likeCount = md.likeCount
             dislikeCount = md.dislikeCount
             commentsKey = md.commentsKey
+            liveChatKey = md.liveChatKey?.takeIf { it.isNotBlank() }
             channelId = md.channelId ?: channelId
             author = md.author ?: author
             // Opened from a link: only the id was known, the title comes now
@@ -89,7 +93,7 @@ object Engagement {
     fun clear() {
         item = null
         job?.cancel()
-        likeCount = null; dislikeCount = null; commentsKey = null
+        likeCount = null; dislikeCount = null; commentsKey = null; liveChatKey = null
         nextVideo = null; chapters = emptyList()
         description = null; viewCount = null; publishedDate = null
     }

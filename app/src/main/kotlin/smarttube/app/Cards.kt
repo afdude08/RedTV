@@ -69,8 +69,11 @@ object Thumbnails {
 }
 
 @Composable
-fun Thumbnail(url: String?, modifier: Modifier = Modifier) {
-    val image by produceState<ImageBitmap?>(null, url) { value = url?.let { Thumbnails.load(it) } }
+fun Thumbnail(url: String?, modifier: Modifier = Modifier, fallback: String? = null) {
+    // [fallback]: shown when [url] can't be loaded (e.g. DeArrow's picture of a video it hasn't made yet)
+    val image by produceState<ImageBitmap?>(null, url, fallback) {
+        value = url?.let { Thumbnails.load(it) } ?: fallback?.let { Thumbnails.load(it) }
+    }
     Box(modifier.background(Color(0xFF26262B))) {
         image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
@@ -97,7 +100,8 @@ fun MediaCard(item: MediaItem, onOpen: (MediaItem) -> Unit, modifier: Modifier =
                 Box(Modifier.fillMaxSize().background(Color(0xFF1E1E22)))
                 Thumbnail(item.cardImageUrl, Modifier.fillMaxHeight(0.8f).aspectRatio(1f).clip(CircleShape))
             } else {
-                Thumbnail(item.cardImageUrl, Modifier.fillMaxSize())
+                val branding = DeArrow.of(item.videoId.takeIf { item.type != MediaItem.TYPE_PLAYLIST })
+                Thumbnail(branding?.thumbnailUrl ?: item.cardImageUrl, Modifier.fillMaxSize(), fallback = item.cardImageUrl.takeIf { branding?.thumbnailUrl != null })
                 val badge = when {
                     item.isLive -> "LIVE"
                     item.type == MediaItem.TYPE_PLAYLIST -> item.badgeText?.takeIf { it.isNotBlank() } ?: "Playlist"
@@ -114,6 +118,11 @@ fun MediaCard(item: MediaItem, onOpen: (MediaItem) -> Unit, modifier: Modifier =
                             .padding(horizontal = 5.dp, vertical = 1.dp),
                     )
                 }
+                // The video's menu (Watch Later, playlists, Not interested, hide the channel), while the mouse is over the card
+                if (item.videoId != null || item.channelId != null) {
+                    val name = (item.author ?: item.secondTitle?.toString())?.substringBefore(" • ")?.substringBefore(" · ")?.trim()
+                    CardMenu(item, name, show = hovered, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp))
+                }
                 if (item.percentWatched > 0) {
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66FFFFFF)))
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(item.percentWatched.coerceIn(0, 100) / 100f).height(3.dp).background(Accent))
@@ -121,7 +130,7 @@ fun MediaCard(item: MediaItem, onOpen: (MediaItem) -> Unit, modifier: Modifier =
             }
         }
         Text(
-            item.title ?: "",
+            DeArrow.of(item.videoId.takeIf { item.type != MediaItem.TYPE_PLAYLIST && !isChannel })?.title ?: item.title ?: "",
             style = MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
