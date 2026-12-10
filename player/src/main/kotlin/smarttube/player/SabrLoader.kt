@@ -62,7 +62,19 @@ class SabrSession(formatInfo: MediaItemFormatInfo) {
     }
 
     /** Best audio, preferring the original track (not a dubbed or speech-boosted copy). */
-    fun pickAudio(): Format? = formats(C.TRACK_TYPE_AUDIO).maxByOrNull { it.bitrate }
+    fun pickAudio(): Format? = formats(C.TRACK_TYPE_AUDIO).maxWithOrNull(compareBy<Format>(
+        // YouTube marks each track, e.g. "en (original)", "es-US (dubbed-auto)", "en (descriptive)"
+        { it.language?.contains("(original)") == true },
+        // No original marked: English, else a track with no language (a video with just one track)
+        { it.language?.lowercase()?.startsWith("en") == true },
+        { it.language == null },
+        { it.language?.contains("dubbed") != true && it.language?.contains("descriptive") != true },
+        { !it.isDrc }, // not the "stable volume" (speech-boosted) copy
+        { it.bitrate },
+    )).also { picked ->
+        System.err.println("SABR audio: ${picked?.language ?: "-"} ${picked?.bitrate} of " +
+            formats(C.TRACK_TYPE_AUDIO).map { "${it.language ?: "-"}${if (it.isDrc) " drc" else ""} ${it.bitrate}" })
+    }
 
     /** A loader for one track; with [startMs] > 0 the media starts there (a seek). */
     fun loader(trackType: Int, format: Format, sink: OutputStream, startMs: Long = 0): SabrTrackLoader {

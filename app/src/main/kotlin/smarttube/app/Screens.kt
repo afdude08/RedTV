@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -259,6 +260,24 @@ fun Message(title: String, detail: String? = null, onRetry: (() -> Unit)? = null
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(onClick = it) { Text("Try again") }
             }
+        }
+    }
+}
+
+/**
+ * Trending: YouTube took down its Trending page (it answers "invalid argument" now), so this gathers the rows of
+ * what's popular right now from the topic pages that still work: News, Gaming and Music.
+ */
+fun trendingRows(): GroupsLoader = { s ->
+    kotlinx.coroutines.flow.flow {
+        val pick = Regex("trending|top|popular|biggest|hits|new music|live now|breaking", RegexOption.IGNORE_CASE)
+        val cs = s.contentService
+        for (source in listOf(cs.newsObserve, cs.gamingObserve, cs.musicObserve)) {
+            val groups = runCatching { source.asFlow().toList().flatten() }
+                .onFailure { System.err.println("Trending: a source failed: $it") }.getOrNull().orEmpty()
+                .filter { !it.title.isNullOrBlank() && it.mediaItems.orEmpty().isNotEmpty() }
+            // The popular rows; a page with none of those gives its first two rows
+            emit(groups.filter { pick.containsMatchIn(it.title) }.ifEmpty { groups.take(2) })
         }
     }
 }

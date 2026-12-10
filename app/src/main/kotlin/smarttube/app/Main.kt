@@ -234,7 +234,7 @@ private fun SectionPage(section: Section, onOpen: (MediaItem) -> Unit) {
         Section.SEARCH -> SearchScreen(onOpen)
         Section.SUBSCRIPTIONS -> GroupsScreen(key, single { it.contentService.subscriptionsObserve }, onOpen)
         Section.HISTORY -> GroupsScreen(key, single { it.contentService.historyObserve }, onOpen)
-        Section.TRENDING -> GroupsScreen(key, rows { it.contentService.trendingObserve }, onOpen)
+        Section.TRENDING -> GroupsScreen(key, trendingRows(), onOpen)
         Section.MUSIC -> GroupsScreen(key, rows { it.contentService.musicObserve }, onOpen)
         Section.GAMING -> GroupsScreen(key, rows { it.contentService.gamingObserve }, onOpen)
         Section.NEWS -> GroupsScreen(key, rows { it.contentService.newsObserve }, onOpen)
