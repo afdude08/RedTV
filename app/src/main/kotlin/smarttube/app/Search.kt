@@ -133,7 +133,8 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
     var open by remember { mutableStateOf(false) } // the list shows (clicking or typing opens it; searching or Escape closes it)
     var focused by remember { mutableStateOf(false) }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    var listening by remember { mutableStateOf(0) } // 0 = no, 1 = starting the microphone, 2 = listening
+    var listening by remember { mutableStateOf(false) } // voice typing was started from the microphone button
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     if (autoFocus) LaunchedEffect(Unit) { focus.requestFocus() }
@@ -170,6 +171,17 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
         onSearch(q)
     }
 
+    // Voice typing: search once the words stop coming (and give up if nothing comes)
+    LaunchedEffect(value.text, listening) {
+        if (!listening) return@LaunchedEffect
+        if (value.text.isBlank()) { delay(20_000); listening = false; return@LaunchedEffect }
+        delay(1_600)
+        listening = false
+        val words = value.text.trim().trimEnd('.', '?', '!')
+        search(words)
+        focusManager.clearFocus() // ends voice typing
+    }
+
     Box(modifier) {
         OutlinedTextField(
             value = value,
@@ -183,8 +195,8 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
             },
             singleLine = true,
             placeholder = {
-                Text(when (listening) { 1 -> "Starting the microphone..."; 2 -> "Listening... say what to search for"; else -> "Search YouTube, or paste a YouTube link" },
-                    color = if (listening > 0) Accent else Color.Unspecified)
+                Text(if (listening) "Listening... say what to search for" else "Search YouTube, or paste a YouTube link",
+                    color = if (listening) Accent else Color.Unspecified)
             },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             trailingIcon = {
@@ -194,20 +206,17 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
                     }
                     // Search by voice: Windows' speech recognition hears it, then it's searched for
                     IconButton(onClick = {
-                        if (listening > 0) return@IconButton
-                        listening = 1
+                        // Windows voice typing types what's said into the box (searched once the words stop)
                         value = TextFieldValue(""); SearchState.text = ""; open = false
+                        Player.notice = null
+                        focus.requestFocus()
+                        listening = true
                         scope.launch {
-                            val heard = withContext(Dispatchers.IO) { Voice.listen { listening = 2 } }
-                            listening = 0
-                            when (heard) {
-                                is Voice.Result.Heard -> search(heard.text)
-                                is Voice.Result.Nothing -> Player.notice = "Didn't hear anything. Click the microphone and speak."
-                                is Voice.Result.Failed -> Player.notice = heard.message
-                            }
+                            delay(150) // the box has the cursor first
+                            withContext(Dispatchers.IO) { Voice.startVoiceTyping() }
                         }
                     }) {
-                        Icon(Icons.Default.Mic, "Search by voice", tint = if (listening > 0) Color(0xFFFF4D4D) else LocalContentColor.current)
+                        Icon(Icons.Default.Mic, "Search by voice", tint = if (listening) Color(0xFFFF4D4D) else LocalContentColor.current)
                     }
                 }
             },
