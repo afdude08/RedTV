@@ -118,15 +118,25 @@ fun GroupsScreen(key: Any, load: GroupsLoader, onOpen: (MediaItem) -> Unit, empt
 
 @Composable
 private fun GroupRows(groups: List<MediaGroup>, onOpen: (MediaItem) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        items(groups) { group ->
-            Column {
-                group.title?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 24.dp, bottom = 6.dp))
+    // Each group's videos wrap onto as many lines as they need to fit the window's width (none off the screen)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = ((maxWidth - 36.dp + 4.dp) / (CARD_WIDTH.dp + 4.dp)).toInt().coerceAtLeast(1)
+        LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {
+            groups.forEachIndexed { g, group ->
+                group.title?.takeIf { it.isNotBlank() }?.let { title ->
+                    item(key = "title$g") {
+                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 24.dp, top = if (g == 0) 0.dp else 18.dp, bottom = 6.dp))
+                    }
                 }
-                LazyRow(contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(group.cards()) { item -> MediaCard(item, onOpen, Modifier.width(CARD_WIDTH.dp)) }
+                group.cards().chunked(columns).forEachIndexed { r, line ->
+                    item(key = "line$g-$r") {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            line.forEach { MediaCard(it, onOpen, Modifier.weight(1f)) }
+                            repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
                 }
             }
         }

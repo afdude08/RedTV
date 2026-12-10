@@ -249,7 +249,10 @@ object Player {
         System.err.println("PlayerStats t=$positionMs avsync=${m.get("avsync")} drops=${m.get("frame-drop-count")} " +
             "decoderDrops=${m.get("decoder-frame-drop-count")} cacheAhead=${m.get("demuxer-cache-duration")} " +
             "downloaded=${stream?.bufferedUntilMs} hwdec=${m.get("hwdec-current")} " +
-            "fps=${m.get("container-fps")} displayFps=${m.get("display-fps")}")
+            "fps=${m.get("container-fps")} displayFps=${m.get("display-fps")} " +
+            // The sound's side, for "it went quiet": what mpv plays to, its own volume and mute, and where the sound is
+            "audio=${m.get("aid")} ao=${m.get("current-ao")} device=${m.get("audio-device")} aoVolume=${m.get("ao-volume")} " +
+            "aoMute=${m.get("ao-mute")} mute=${m.get("mute")} volume=${m.get("volume")} audioPts=${m.get("audio-pts")}")
     }
 
     /** The screen's own quality (a 1920x1080 screen: 1080). Nothing above it would look any sharper. */

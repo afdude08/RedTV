@@ -67,9 +67,11 @@ class SabrStream(
             // download running ahead put video up to 10 s before its audio, and players then dropped the audio as
             // "late" and rushed the video to catch up.
             "-max_interleave_delta", "0",
-            // Start both tracks at the seek point: the output's time 0 is [startMs] for video and audio alike (the
-            // picture starts at its first keyframe after it).
-            "-ss", "%.3f".format(startMs / 1000.0),
+            // After a seek, start both tracks at the seek point: the output's time 0 is [startMs] for video and audio
+            // alike (the picture starts at its first keyframe after it). Not from the start: the first frame is
+            // timed a hair before 0 (-0.033 s), and -ss 0 then dropped the whole first group of pictures, so the
+            // sound began 2-5 s before the picture and the player jumped ahead to it.
+            *(if (startMs > 0) arrayOf("-ss", "%.3f".format(startMs / 1000.0)) else emptyArray()),
             // Matroska, not MP4: the MP4 muxer starts each track at 0 on its own, which undid the above.
             "-f", "matroska", "-live", "1", "pipe:1",
         ).redirectError(ProcessBuilder.Redirect.INHERIT).start()

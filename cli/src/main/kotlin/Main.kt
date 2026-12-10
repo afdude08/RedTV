@@ -37,6 +37,7 @@ fun main(args: Array<String>) {
         "search" -> search(service, rest.ifBlank { "smarttube" }) != null
         "formats" -> formats(service, rest, play = false)
         "play" -> formats(service, rest, play = true)
+        "paced" -> pacedTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toDoubleOrNull() ?: 1.0, args.getOrNull(3)?.toLongOrNull() ?: 0)
         "mux" -> muxTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 30)
         "sabr" -> sabrTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 20, args.getOrNull(3)?.toIntOrNull() ?: 1080)
         "clients" -> clientsTest(args.getOrNull(1) ?: "")
@@ -47,6 +48,8 @@ fun main(args: Array<String>) {
             .forEach { println("${it.title} | list=${it.playlistId} | key=${it.reloadPageKey} | type=${it.type}") }.let { true }
         "group" -> service.contentService.getGroupObserve(args.getOrNull(1) ?: "").blockingFirst().let { g ->
             println("${g.title}: ${g.mediaItems?.size} items, e.g. ${g.mediaItems?.firstOrNull()?.title} [${g.mediaItems?.firstOrNull()?.videoId}]"); true }
+        "history" -> service.contentService.historyObserve.blockingFirst().mediaItems.orEmpty().take(12)
+            .forEach { println("   [${it.videoId}] ${it.title}  (${it.durationMs / 1000}s)") }.let { true }
         "signin" -> signIn(service)
         "account" -> showAccount(service)
         "signout" -> signOut(service)
@@ -186,6 +189,28 @@ private fun sabrTest(service: com.liskovsoft.mediaserviceinterfaces.ServiceManag
     }
     println("   took ${"%.1f".format(took)}s; files: ${vFile.absolutePath}, ${aFile.absolutePath}")
     return loaders.all { it.error == null && it.bytesWritten > 0 }
+}
+
+/**
+ * Reads SabrStream's joined output at [rate] x playback speed (as a player would, with ffmpeg -readrate) into
+ * build/sabr-test/paced.mkv, printing how far each part got every 5 s: for finding where a track stops.
+ */
+private fun pacedTest(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager, videoId: String, rate: Double, startSec: Long): Boolean {
+    val info = service.mediaItemService.getFormatInfo(videoId) ?: return false.also { println("   FAILED: no format info") }
+    val s = smarttube.player.SabrStream(info, startSec * 1000)
+    println("   ${s.description}, ${s.durationMs / 1000}s, read at ${rate}x")
+    val out = File("build/sabr-test/paced.mkv").apply { parentFile.mkdirs() }
+    val ffmpeg = smarttube.player.SabrStream.findTool("ffmpeg") ?: return false
+    val p = ProcessBuilder(ffmpeg, "-hide_banner", "-loglevel", "warning", "-readrate", rate.toString(), "-i", s.url,
+        "-c", "copy", "-y", out.absolutePath).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.INHERIT).start()
+    val started = System.currentTimeMillis()
+    while (p.isAlive) {
+        Thread.sleep(5_000)
+        println("   [${(System.currentTimeMillis() - started) / 1000}s] downloaded to ${s.bufferedUntilMs / 1000}s" + (s.error?.let { "  ERROR $it" } ?: ""))
+    }
+    s.close()
+    println("   ffmpeg exit ${p.exitValue()}; ${out.length() / 1024} KB -> ${out.absolutePath}")
+    return true
 }
 
 /** Saves SabrStream's joined output as-is (what the app's player reads) for [seconds] of wall time. */

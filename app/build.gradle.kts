@@ -39,7 +39,7 @@ compose.desktop {
             includeAllModules = true // the engine uses java.net.http, jdk.httpserver, ...
             targetFormats(TargetFormat.Msi)
             packageName = "SmartTube"
-            packageVersion = "0.1.15"
+            packageVersion = "0.1.19"
             description = "YouTube without ads - SmartTube for Windows"
             vendor = "SmartTube"
             appResourcesRootDir.set(layout.buildDirectory.dir("bundled"))

@@ -142,7 +142,10 @@ class SabrTrackLoader(
 
                 bytesWritten += got
                 if (stream.hasSegmentStartTime(itag)) {
-                    bufferedUntilMs = stream.getSegmentStartTimeMs(itag) + stream.getSegmentDurationMs(itag)
+                    // Already the end of the last segment received (its start + its duration). Adding the duration
+                    // again counted one segment too many: the track was taken as complete a segment early and its last
+                    // one (10 s of sound) never asked for, so a 20 s short went quiet at 10 s.
+                    bufferedUntilMs = stream.getSegmentStartTimeMs(itag)
                 }
                 Log.d(TAG, "$name: +$got bytes, buffered to ${bufferedUntilMs / 1000}s of ${manifest.durationMs / 1000}s")
 
