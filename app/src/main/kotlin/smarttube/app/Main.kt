@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.Whatshot
@@ -51,10 +52,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowState
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 
-val Accent = Color(0xFFE53935)
+val Accent = Color(0xFF1FB5BF)
 
 enum class Section(val label: String, val icon: ImageVector, val needsAccount: Boolean = false) {
     HOME("Home", Icons.Default.Home),
@@ -66,28 +74,71 @@ enum class Section(val label: String, val icon: ImageVector, val needsAccount: B
     GAMING("Gaming", Icons.Default.SportsEsports),
     NEWS("News", Icons.Default.Newspaper),
     ACCOUNT("Account", Icons.Default.AccountCircle),
+    SETTINGS("Settings", Icons.Default.Settings),
 }
 
 /** A page opened from a card: a channel or a playlist. */
 data class Opened(val item: MediaItem)
 
-fun main() {
+fun main(args: Array<String>) {
+    // Started by Chrome for the "SmartTube links" add-on: take its link and quit
+    if (ChromeLinks.isAddonCall(args)) { ChromeLinks.serveAddon(); return }
+    // Started with a YouTube link (from the add-on, or a shortcut)
+    val link = args.firstOrNull { Links.parse(it) != null }
+    // Already open: hand the link to that window
+    if (Instance.handOff(link)) return
+    Instance.listen { l ->
+        javax.swing.SwingUtilities.invokeLater { Nav.focusRequest++; l?.let { Nav.openLink(it) } }
+    }
+    link?.let { Nav.openLink(it) }
+    Thread { ChromeLinks.setUp() }.start()
+
     // Menus as separate windows, so they show above the video (the video is a native window on top of everything else)
     System.setProperty("compose.layers.type", "WINDOW")
     if (System.getProperty("smarttube.log") == null) System.setProperty("smarttube.log", "i")
     logToFile()
     Engine.start()
     application {
-        val windowState = rememberWindowState(size = DpSize(1360.dp, 860.dp))
+        // Open where it was last closed (if that's still on a screen), else centered
+        val windowState = remember {
+            val place = Settings.windowPlace()
+            if (place == null) WindowState(size = DpSize(1360.dp, 860.dp), position = WindowPosition(Alignment.Center))
+            else WindowState(
+                placement = if (place.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+                position = WindowPosition(place.x.dp, place.y.dp),
+                size = DpSize(place.width.dp, place.height.dp),
+            )
+        }
+        // The window's normal place, kept while it's floating (maximized and fullscreen move it elsewhere)
+        var normalPlace by remember { mutableStateOf(Settings.windowPlace()) }
+        LaunchedEffect(windowState) {
+            snapshotFlow { Triple(windowState.placement, windowState.position, windowState.size) }.collect { (placement, pos, size) ->
+                if (placement == WindowPlacement.Floating && !Player.fullscreen && pos.isSpecified)
+                    normalPlace = Settings.WindowPlace(pos.x.value, pos.y.value, size.width.value, size.height.value, false)
+            }
+        }
         Window(
-            onCloseRequest = { Player.close(); exitApplication() },
+            onCloseRequest = {
+                normalPlace?.let { Settings.saveWindowPlace(it.copy(maximized = windowState.placement == WindowPlacement.Maximized)) }
+                Player.close(); exitApplication()
+            },
             title = "SmartTube",
+            icon = androidx.compose.ui.res.painterResource("smarttube.png"),
             state = windowState,
-            onPreviewKeyEvent = ::playerKeys,
+            onPreviewKeyEvent = { pasteLink(it) || playerKeys(it) },
         ) {
             LaunchedEffect(Player.fullscreen) { Fullscreen.set(window, Player.fullscreen) }
+            // A link from another program: show the window (restore it if minimized) and bring it to the front
+            LaunchedEffect(Nav.focusRequest) {
+                if (Nav.focusRequest == 0) return@LaunchedEffect
+                if (windowState.isMinimized) windowState.isMinimized = false
+                window.toFront(); window.requestFocus()
+                // Windows won't let a background app take the focus; being on top for a moment brings it forward
+                window.isAlwaysOnTop = true; window.isAlwaysOnTop = false
+            }
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Accent,
+                onPrimary = Color(0xFF00363A),
                 background = Color(0xFF141417),
                 surface = Color(0xFF141417),
                 surfaceContainer = Color(0xFF1B1B1F),
@@ -101,7 +152,7 @@ fun main() {
 
 @Composable
 fun App() {
-    var section by remember { mutableStateOf(Section.HOME) }
+    val section = Nav.section
     val opened = remember { mutableStateListOf<Opened>() }
 
     val onOpen: (MediaItem) -> Unit = { item ->
@@ -112,6 +163,11 @@ fun App() {
         }
     }
 
+    // A page asked for from elsewhere (the channel name in the player): leave the player and open it
+    LaunchedEffect(Nav.openRequest) {
+        Nav.openRequest?.let { Nav.openRequest = null; Player.close(); onOpen(it) }
+    }
+
     Row(Modifier.fillMaxSize()) {
         if (!Player.fullscreen) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             Text("SmartTube", color = Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp,
@@ -119,14 +175,14 @@ fun App() {
             Section.entries.forEach { s ->
                 NavigationRailItem(
                     selected = section == s && opened.isEmpty() && Player.item == null,
-                    onClick = { Player.close(); section = s; opened.clear() },
+                    onClick = { Player.close(); Nav.section = s; opened.clear() },
                     icon = {
                         val avatar = Engine.account?.avatarImageUrl
                         if (s == Section.ACCOUNT && avatar != null) Thumbnail(avatar, Modifier.size(24.dp).clip(CircleShape))
                         else Icon(s.icon, s.label)
                     },
                     label = { Text(s.label, fontSize = 11.sp) },
-                    colors = NavigationRailItemDefaults.colors(indicatorColor = Color(0xFF3A1F1F)),
+                    colors = NavigationRailItemDefaults.colors(indicatorColor = Color(0xFF163A3D)),
                 )
             }
         }
@@ -162,7 +218,7 @@ private fun OpenedPage(page: Opened, onOpen: (MediaItem) -> Unit) {
     if (item.type == MediaItem.TYPE_PLAYLIST) {
         GroupsScreen(key, single { it.contentService.getGroupObserve(item) }, onOpen)
     } else {
-        GroupsScreen(key, rows { it.contentService.getChannelObserve(item) }, onOpen)
+        ChannelPage(item, onOpen)
     }
 }
 
@@ -174,7 +230,7 @@ private fun SectionPage(section: Section, onOpen: (MediaItem) -> Unit) {
     }
     val key = "${section.name}:${Engine.accountVersion}"
     when (section) {
-        Section.HOME -> GroupsScreen(key, rows { it.contentService.homeObserve }, onOpen)
+        Section.HOME -> HomeScreen(key, onOpen)
         Section.SEARCH -> SearchScreen(onOpen)
         Section.SUBSCRIPTIONS -> GroupsScreen(key, single { it.contentService.subscriptionsObserve }, onOpen)
         Section.HISTORY -> GroupsScreen(key, single { it.contentService.historyObserve }, onOpen)
@@ -183,6 +239,7 @@ private fun SectionPage(section: Section, onOpen: (MediaItem) -> Unit) {
         Section.GAMING -> GroupsScreen(key, rows { it.contentService.gamingObserve }, onOpen)
         Section.NEWS -> GroupsScreen(key, rows { it.contentService.newsObserve }, onOpen)
         Section.ACCOUNT -> AccountScreen()
+        Section.SETTINGS -> SettingsScreen()
     }
 }
 
@@ -215,4 +272,14 @@ private fun logToFile() {
         System.setErr(java.io.PrintStream(tee, true, "UTF-8"))
         System.err.println("---- SmartTube started ${java.time.LocalDateTime.now()} (dir ${System.getProperty("user.dir")})")
     }
+}
+
+/** Ctrl+V with a YouTube link on the clipboard: open it (anything else is pasted as usual). */
+private fun pasteLink(event: androidx.compose.ui.input.key.KeyEvent): Boolean {
+    if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || !event.isCtrlPressed ||
+        event.key != androidx.compose.ui.input.key.Key.V) return false
+    val text = runCatching {
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String
+    }.getOrNull() ?: return false
+    return Nav.openLink(text)
 }

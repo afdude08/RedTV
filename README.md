@@ -65,7 +65,7 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
       Headless Edge gave 128-char (untrusted) tokens and stopped at ~40-70 s.
 - [x] Player window: 1080p60 + audio plays from SABR (`cli play <videoId>`); verified headless with `-Dsmarttube.record=out.mkv`
 - [x] Sign-in with a Google account (`cli signin` / `account` / `signout`, TV device code at yt.be/activate)
-- [ ] Installer (jpackage MSI), live streams
+- [ ] Installer (jpackage MSI)
 
 ## Status (step 3: app window)
 
@@ -75,7 +75,22 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
 - [x] Sign in / sign out inside the app (code at yt.be/activate)
 - [x] Player inside the app window (mpv; was VLC, whose sound ran out of step): pause, seek bar, -10/+10 s, quality 144p-2160p, volume, fullscreen
       (keys: Space/K, Left/Right, Up/Down, F, Esc; click = pause, double-click = fullscreen)
-- [ ] SmartTube features: SponsorBlock, playback speed, settings
+- [x] Live streams: HLS (the TV client gives live SABR only, so the HLS playlist comes from the VISIONOS client),
+      one variant at a time so the sound plays and the quality menu works (`cli clients <videoId>` shows each client's answer)
+- [x] Like / dislike buttons with counts (dislikes from Return YouTube Dislike when YouTube hides them)
+- [x] Comments panel: comments, replies, liking a comment
+- [x] Screen off (moon button or B): black screen, sound only; the PC stays awake while it plays, the display may turn off.
+      A click or any key brings the picture back at the same second
+- [ ] Posting comments and replies: the TV API the sign-in belongs to has none ("Open the YouTube mobile app to add
+      comments and replies"); would need the YouTube Data API with its own OAuth client
+- [x] Settings page (saved in %APPDATA%/SmartTube/settings.properties): default quality and speed, autoplay,
+      captions and their language, SponsorBlock and its categories
+- [x] Sleep timer (15 min to 2 h, sound fades out over the last 30 s, or at the end of the video)
+- [x] Playback speed 0.25x-2x (remembered)
+- [x] SponsorBlock: skips the chosen segment kinds once each, marks them green on the seek bar
+- [x] Captions (CC / C key): the video's own, or a machine translation (YouTube sometimes refuses those: HTTP 429)
+- [x] Autoplay: the playlist's next video or YouTube's "up next", after a 5 s countdown (Play now / Cancel)
+- [x] Subscribe button in the player; chapters marked on the seek bar, the current one named by the time
 
 ## Known small issues
 

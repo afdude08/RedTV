@@ -11,10 +11,10 @@ import java.io.InputStream
  * One SABR video as a single playable stream, starting at [startMs]:
  *
  *   SABR loaders (SmartTube's code) -> TrackPipe -> LocalStreamServer (127.0.0.1)
- *     -> ffmpeg (joins video + audio, no re-encoding) -> [output] (fragmented MP4)
+ *     -> ffmpeg (joins video + audio, no re-encoding) -> [output] (Matroska)
  *
- * The output's timestamps start at 0, which is [startMs] in the video. Seeking = a new SabrStream.
- * ffmpeg must be on PATH.
+ * The output's time 0 is [startMs] in the video, for both tracks. Seeking = a new SabrStream.
+ * ffmpeg: shipped with the app, or on PATH.
  */
 class SabrStream(
     formatInfo: MediaItemFormatInfo,
@@ -43,7 +43,7 @@ class SabrStream(
     private val server = LocalStreamServer(mapOf("video" to videoPipe, "audio" to audioPipe))
     private val mux: Process
 
-    /** The joined stream (fragmented MP4); read it once - either this or [url]. */
+    /** The joined stream (Matroska); read it once - either this or [url]. */
     val output: InputStream
 
     /**
@@ -59,15 +59,19 @@ class SabrStream(
             ffmpeg, "-hide_banner", "-loglevel", "error",
             "-i", server.url("video"), "-i", server.url("audio"),
             "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
-            "-avoid_negative_ts", "make_zero",
+            // Keep the video's own timestamps. After a seek the video and audio start at different points (each at
+            // its own segment boundary); without -copyts ffmpeg moved each input to 0 on its own, which put the
+            // sound out of step with the picture by up to a segment.
+            "-copyts",
             // Strict interleaving: never write one track ahead of the other. With the default (10 s) the video
             // download running ahead put video up to 10 s before its audio, and players then dropped the audio as
             // "late" and rushed the video to catch up.
             "-max_interleave_delta", "0",
-            // Fragmented MP4, not Matroska: VLC's Matroska reader needs to seek, so on a pipe VLC fell back to its
-            // ffmpeg reader, whose clock ran ahead of the stream (audio dropped as "late", video rushed through)
-            "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000",
-            "-f", "mp4", "pipe:1",
+            // Start both tracks at the seek point: the output's time 0 is [startMs] for video and audio alike (the
+            // picture starts at its first keyframe after it).
+            "-ss", "%.3f".format(startMs / 1000.0),
+            // Matroska, not MP4: the MP4 muxer starts each track at 0 on its own, which undid the above.
+            "-f", "matroska", "-live", "1", "pipe:1",
         ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         // -Dsmarttube.tee=<file>: also save exactly what the player reads (for checking the stream)
         output = System.getProperty("smarttube.tee")?.let { tee ->
@@ -78,7 +82,7 @@ class SabrStream(
                 override fun close() { runCatching { copy.close() }; super.close() }
             }
         } ?: mux.inputStream
-        server.serve("stream", output, "video/mp4")
+        server.serve("stream", output, "video/x-matroska")
         url = server.url("stream")
     }
 
@@ -99,8 +103,10 @@ class SabrStream(
     }
 
     companion object {
+        /** [name].exe shipped with the installed app (its resources folder), else on PATH. */
         fun findTool(name: String): String? =
-            System.getenv("PATH")?.split(File.pathSeparator)
+            System.getProperty("compose.application.resources.dir")?.let { File(it, "$name.exe") }?.takeIf { it.isFile }?.absolutePath
+                ?: System.getenv("PATH")?.split(File.pathSeparator)
                 ?.map { File(it, "$name.exe") }?.firstOrNull { it.isFile }?.absolutePath
     }
 }

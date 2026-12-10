@@ -39,6 +39,14 @@ fun main(args: Array<String>) {
         "play" -> formats(service, rest, play = true)
         "mux" -> muxTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 30)
         "sabr" -> sabrTest(service, args.getOrNull(1) ?: "", args.getOrNull(2)?.toIntOrNull() ?: 20, args.getOrNull(3)?.toIntOrNull() ?: 1080)
+        "clients" -> clientsTest(args.getOrNull(1) ?: "")
+        "rawnext" -> rawNext(service, args.getOrNull(1) ?: "", args.getOrNull(2) ?: "TV")
+        "channel" -> channelTest(service, args.getOrNull(1) ?: "")
+        "playlists" -> service.contentService.getSearchObserve(rest).blockingFirst().flatMap { it.mediaItems.orEmpty() }
+            .filter { it.playlistId != null }.take(5)
+            .forEach { println("${it.title} | list=${it.playlistId} | key=${it.reloadPageKey} | type=${it.type}") }.let { true }
+        "group" -> service.contentService.getGroupObserve(args.getOrNull(1) ?: "").blockingFirst().let { g ->
+            println("${g.title}: ${g.mediaItems?.size} items, e.g. ${g.mediaItems?.firstOrNull()?.title} [${g.mediaItems?.firstOrNull()?.videoId}]"); true }
         "signin" -> signIn(service)
         "account" -> showAccount(service)
         "signout" -> signOut(service)
@@ -46,6 +54,25 @@ fun main(args: Array<String>) {
         else -> { println("Unknown command: $cmd"); false }
     }
     exitProcess(if (ok) 0 else 1)
+}
+
+/** What the engine gives for a channel: its home rows, its sort options (and their first pages), its uploads group. */
+private fun channelTest(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager, channelId: String): Boolean {
+    val cs = service.contentService
+    println("== Channel $channelId: home rows")
+    runCatching { cs.getChannelObserve(channelId).blockingFirst() }.onFailure { println("   failed: $it") }.getOrNull()
+        ?.forEach { g -> println("   ${g.title}: ${g.mediaItems?.size ?: 0} items, type ${g.type}, next=${g.nextPageKey != null}") }
+    println("== Sorting options")
+    runCatching { cs.getChannelSortingOptionsObserve(channelId).blockingFirst() }.onFailure { println("   failed: $it") }.getOrNull()
+        ?.forEach { g ->
+            val page = runCatching { cs.continueGroupObserve(g).blockingFirst() }.getOrNull()
+            println("   ${g.title}: first page ${page?.mediaItems?.size ?: 0} items, e.g. ${page?.mediaItems?.firstOrNull()?.title}, next=${page?.nextPageKey != null}")
+        }
+    println("== Uploads (getGroupObserve)")
+    val item = com.liskovsoft.youtubeapi.service.data.YouTubeMediaItem().apply { setChannelId(channelId) }
+    runCatching { cs.getGroupObserve(item).blockingFirst() }.onFailure { println("   failed: $it") }.getOrNull()
+        ?.let { g -> println("   ${g.title}: ${g.mediaItems?.size ?: 0} items, e.g. ${g.mediaItems?.firstOrNull()?.title}, next=${g.nextPageKey != null}") }
+    return true
 }
 
 private fun search(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager, query: String): MediaItem? {
@@ -223,4 +250,47 @@ private fun awaitSavedAccount(service: com.liskovsoft.mediaserviceinterfaces.Ser
     if (!saved.isFile || saved.length() == 0L) return
     val deadline = System.currentTimeMillis() + 10_000
     while (service.signInService.selectedAccount == null && System.currentTimeMillis() < deadline) Thread.sleep(100)
+}
+
+
+/** Diagnostic: what each player client returns for one video (live streams need an HLS or DASH manifest). */
+private fun clientsTest(videoId: String): Boolean {
+    val svc = com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService.instance()
+    val cls = Class.forName("com.liskovsoft.youtubeapi.common.helpers.AppClient")
+    val get = svc.javaClass.getMethod("getVideoInfo", cls, String::class.java, String::class.java)
+    for (c in cls.enumConstants) {
+        val r = try { get.invoke(svc, c, videoId, null) as com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo? } catch (e: Throwable) { println("   $c: ${e.javaClass.simpleName} ${e.message}"); continue }
+        if (r == null) { println("   $c: null"); continue }
+        println("   $c: status=${r.playabilityStatusName} reason=${r.playabilityReason} live=${r.isLive} hls=${r.hlsManifestUrl != null} dash=${r.dashManifestUrl != null} adaptive=${r.adaptiveFormats?.size ?: 0} sabr=${r.serverAbrStreamingUrl != null}")
+        if (System.getenv("SHOW_HLS") != null && r.hlsManifestUrl != null) println("     HLS ${r.hlsManifestUrl}")
+    }
+    return true
+}
+
+
+interface RawApi {
+    @retrofit2.http.Headers("Content-Type: application/json")
+    @retrofit2.http.POST("https://www.youtube.com/youtubei/v1/next")
+    fun next(@retrofit2.http.Body body: String): retrofit2.Call<com.google.gson.JsonObject?>
+}
+
+/** Diagnostic: the raw comments answer for a video (as the engine asks for it), saved to build/rawnext-<client>.json. */
+private fun rawNext(service: com.liskovsoft.mediaserviceinterfaces.ServiceManager, videoId: String, client: String): Boolean {
+    val api = com.liskovsoft.googlecommon.common.helpers.RetrofitHelper.buildRetrofit(
+        com.liskovsoft.googlecommon.common.converters.gson.GsonConverterFactory.create()).create(RawApi::class.java)
+    val ph = com.liskovsoft.youtubeapi.common.helpers.PostDataHelper::class.java
+    val body = if (client == "TV") {
+        val meta = service.mediaItemService.getMetadataObserve(videoId).blockingFirst()
+        println("   commentsKey=${meta.commentsKey?.take(40)}")
+        com.liskovsoft.youtubeapi.common.helpers.PostDataHelper.createQueryTV("\"continuation\":\"${meta.commentsKey}\"")
+    } else if (videoId.length > 20) { // a continuation token
+        com.liskovsoft.youtubeapi.common.helpers.PostDataHelper.createQueryWeb("\"continuation\":\"$videoId\"")
+    } else {
+        com.liskovsoft.youtubeapi.common.helpers.PostDataHelper.createQueryWeb("\"videoId\":\"$videoId\"")
+    }
+    val json = com.liskovsoft.googlecommon.common.helpers.RetrofitHelper.get(api.next(body))
+    val out = java.io.File("build/rawnext-$client${if (videoId.length > 20) "-cont" else ""}.json")
+    out.writeText(com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(json))
+    println("   saved ${out.absolutePath} (${out.length()} bytes)")
+    return json != null
 }

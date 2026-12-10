@@ -17,6 +17,21 @@ dependencies {
     implementation("net.java.dev.jna:jna-platform:5.14.0") // libmpv and Win32 calls
 }
 
+/**
+ * The two programs the app runs, shipped inside it: mpv's player library (from the project's mpv folder) and
+ * ffmpeg (from -Pffmpeg=<path>, else the one on PATH). They land in the app's resources folder.
+ */
+val bundleTools by tasks.registering(Copy::class) {
+    val ffmpeg = (findProperty("ffmpeg") as String?)?.let { file(it) }
+        ?: System.getenv("PATH").split(File.pathSeparator).map { File(it, "ffmpeg.exe") }.firstOrNull { it.isFile }
+        ?: error("ffmpeg.exe not found: put it on PATH or pass -Pffmpeg=<path to ffmpeg.exe>")
+    val mpv = rootProject.file("mpv/libmpv-2.dll")
+    check(mpv.isFile) { "mpv/libmpv-2.dll is missing (the player library)" }
+    from(mpv, ffmpeg)
+    from(file("chrome-addon")) { into("chrome-addon") } // the "SmartTube links" add-on for Chrome
+    into(layout.buildDirectory.dir("bundled/windows"))
+}
+
 compose.desktop {
     application {
         mainClass = "smarttube.app.MainKt"
@@ -24,7 +39,23 @@ compose.desktop {
             includeAllModules = true // the engine uses java.net.http, jdk.httpserver, ...
             targetFormats(TargetFormat.Msi)
             packageName = "SmartTube"
-            packageVersion = "0.1.0"
+            packageVersion = "0.1.4"
+            description = "YouTube without ads - SmartTube for Windows"
+            vendor = "SmartTube"
+            appResourcesRootDir.set(layout.buildDirectory.dir("bundled"))
+            windows {
+                iconFile.set(project.file("icons/smarttube.ico"))
+                // For this user only: no admin prompt, installed under the user's AppData
+                perUserInstall = true
+                dirChooser = false
+                menu = true // Start menu entry (Windows also lists apps for its defaults from there)
+                menuGroup = "SmartTube"
+                shortcut = true // desktop shortcut
+                // The same for every version, so a new installer replaces the old one
+                upgradeUuid = "6f1c2b7e-4a8d-4c3e-9b1f-5d2e8a7c3b10"
+            }
         }
     }
 }
+
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(bundleTools) }

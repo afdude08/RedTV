@@ -125,6 +125,8 @@ class Mpv(lib: MpvLib, private val onEvent: (Event) -> Unit) {
         fun load(): MpvLib? {
             val candidates = buildList {
                 System.getProperty("smarttube.mpv")?.let { add(File(it)) }
+                // The installed app: shipped in its resources folder
+                System.getProperty("compose.application.resources.dir")?.let { add(File(it, "libmpv-2.dll")) }
                 val dirs = buildList {
                     ProcessHandle.current().info().command().orElse(null)?.let { add(File(it).parentFile) }
                     var d: File? = File(System.getProperty("user.dir")).absoluteFile

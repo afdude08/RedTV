@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "SmartTube links",
+  "version": "1.0",
+  "description": "Opens YouTube links in the SmartTube app for Windows.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAon1Mm3X5zH2pUXqoCGU+9s3fOah3oyvkhcT2ohApuSLhWmsc9c3JIquCWs6QCTekBXg+wUBe4qB2Rg+wN6aKL3i43KfEnYyXVYubUhdst5tyOLA0cOHpTdOPdCLIZfHaxY7JM7Jo8HMBAr3BUHuQXcaNRw2v6rPna9P2Y9h6FEmwT70fKuW6+8KRP39Y9K6uej2eUPbB4S0vyLpqOCJj/g5bSJONtBME020MSxsTbJAqedzAt+bq3k4BJIqOdaywsdbEYAqUH7CNiKAxTc3+7hrwdTmXEVzWDD91vMtu/BpCZnyxFj3Vr6w8zIUqroKsfrBb9zNPUFVXY/RbHxAgbwIDAQAB",
+  "permissions": ["nativeMessaging", "webNavigation", "tabs", "storage"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "SmartTube links: on (click to turn off)" },
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" }
+}

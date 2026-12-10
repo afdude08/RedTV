@@ -168,38 +168,6 @@ private fun GroupGrid(key: Any, first: MediaGroup, onOpen: (MediaItem) -> Unit) 
 }
 
 @Composable
-fun SearchScreen(onOpen: (MediaItem) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
-    var query by rememberSaveable { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = text,
-            onValueChange = { text = it },
-            singleLine = true,
-            placeholder = { Text("Search YouTube") },
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { query = text.trim() }),
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth(0.6f)
-                .focusRequester(focus)
-                .onPreviewKeyEvent {
-                    if (it.type == KeyEventType.KeyDown && (it.key == Key.Enter || it.key == Key.NumPadEnter)) {
-                        query = text.trim(); true
-                    } else false
-                },
-        )
-        if (query.isNotEmpty()) {
-            GroupsScreen("search:$query", rows { it.contentService.getSearchObserve(query) }, onOpen, "No results for \"$query\"")
-        } else {
-            Message("Type something and press Enter")
-        }
-    }
-}
-
-@Composable
 fun AccountScreen() {
     val account = Engine.account
     var code by remember { mutableStateOf<String?>(null) }
