@@ -86,7 +86,7 @@ fun single(load: (ServiceManager) -> Observable<MediaGroup>): GroupsLoader = { s
  * a single group as a grid that loads more as you scroll.
  */
 @Composable
-fun GroupsScreen(key: Any, load: GroupsLoader, onOpen: (MediaItem) -> Unit, emptyText: String = "Nothing here yet") {
+fun GroupsScreen(key: Any, load: GroupsLoader, onOpen: (MediaItem) -> Unit, emptyText: String = "Nothing here yet", grid: Boolean = false) {
     var groups by remember(key) { mutableStateOf(listOf<MediaGroup>()) }
     var error by remember(key) { mutableStateOf<String?>(null) }
     var done by remember(key) { mutableStateOf(false) }
@@ -108,7 +108,10 @@ fun GroupsScreen(key: Any, load: GroupsLoader, onOpen: (MediaItem) -> Unit, empt
         groups.isEmpty() && error != null -> Message("Couldn't load this page", error) { attempt++ }
         groups.isEmpty() && done -> Message(emptyText)
         groups.isEmpty() -> Loading()
-        groups.size == 1 && done -> GroupGrid(key, groups[0], onOpen)
+        groups.size == 1 && done -> GroupGrid(key, groups, onOpen)
+        // All the groups' videos in one grid that scrolls down (e.g. search results), loading more of the first
+        grid && done -> GroupGrid(key, groups, onOpen)
+        grid -> Loading()
         else -> GroupRows(groups, onOpen)
     }
 }
@@ -131,9 +134,11 @@ private fun GroupRows(groups: List<MediaGroup>, onOpen: (MediaItem) -> Unit) {
 }
 
 @Composable
-private fun GroupGrid(key: Any, first: MediaGroup, onOpen: (MediaItem) -> Unit) {
-    val items = remember(key) { mutableStateListOf<MediaItem>().apply { addAll(first.cards()) } }
-    var next by remember(key) { mutableStateOf<MediaGroup?>(first) }
+private fun GroupGrid(key: Any, groups: List<MediaGroup>, onOpen: (MediaItem) -> Unit) {
+    // One card per video (a video can be in more than one group)
+    fun id(i: MediaItem) = i.videoId ?: i.playlistId ?: i.channelId ?: i.title
+    val items = remember(key) { mutableStateListOf<MediaItem>().apply { addAll(groups.flatMap { it.cards() }.distinctBy(::id)) } }
+    var next by remember(key) { mutableStateOf<MediaGroup?>(groups.first()) }
     var loadingMore by remember(key) { mutableStateOf(false) }
     val state = rememberLazyGridState()
     val scope = rememberCoroutineScope()
@@ -150,7 +155,7 @@ private fun GroupGrid(key: Any, first: MediaGroup, onOpen: (MediaItem) -> Unit) 
                             Engine.service().contentService.continueGroupObserve(group).asFlow().firstOrNull()
                         }.getOrNull()
                         next = more
-                        more?.let { items.addAll(it.cards()) }
+                        more?.let { m -> val seen = items.map(::id).toSet(); items.addAll(m.cards().filter { id(it) !in seen }) }
                         loadingMore = false
                     }
                 }

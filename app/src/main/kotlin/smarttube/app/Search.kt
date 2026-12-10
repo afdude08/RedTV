@@ -1,6 +1,8 @@
 package smarttube.app
 
 import androidx.compose.foundation.background
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -99,7 +101,7 @@ fun SearchScreen(onOpen: (MediaItem) -> Unit) {
         Column(Modifier.fillMaxSize()) {
             Text("Results for \"$query\"", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(start = 24.dp, top = 4.dp))
-            GroupsScreen("search:$query", rows { it.contentService.getSearchObserve(query) }, onOpen, "No results for \"$query\"")
+            GroupsScreen("search:$query", rows { it.contentService.getSearchObserve(query) }, onOpen, "No results for \"$query\"", grid = true)
         }
     } else {
         Message("Type in the search bar at the top and press Enter")
@@ -131,6 +133,7 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
     var open by remember { mutableStateOf(false) } // the list shows (clicking or typing opens it; searching or Escape closes it)
     var focused by remember { mutableStateOf(false) }
     var size by remember { mutableStateOf(IntSize.Zero) }
+    var listening by remember { mutableStateOf(0) } // 0 = no, 1 = starting the microphone, 2 = listening
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     if (autoFocus) LaunchedEffect(Unit) { focus.requestFocus() }
@@ -179,10 +182,34 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
                 SearchState.text = v.text
             },
             singleLine = true,
-            placeholder = { Text("Search YouTube, or paste a YouTube link") },
+            placeholder = {
+                Text(when (listening) { 1 -> "Starting the microphone..."; 2 -> "Listening... say what to search for"; else -> "Search YouTube, or paste a YouTube link" },
+                    color = if (listening > 0) Accent else Color.Unspecified)
+            },
             leadingIcon = { Icon(Icons.Default.Search, null) },
-            trailingIcon = if (value.text.isEmpty()) null else {
-                { IconButton(onClick = { value = TextFieldValue(""); SearchState.text = ""; open = true; focus.requestFocus() }) { Icon(Icons.Default.Close, "Clear") } }
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value.text.isNotEmpty()) IconButton(onClick = { value = TextFieldValue(""); SearchState.text = ""; open = true; focus.requestFocus() }) {
+                        Icon(Icons.Default.Close, "Clear")
+                    }
+                    // Search by voice: Windows' speech recognition hears it, then it's searched for
+                    IconButton(onClick = {
+                        if (listening > 0) return@IconButton
+                        listening = 1
+                        value = TextFieldValue(""); SearchState.text = ""; open = false
+                        scope.launch {
+                            val heard = withContext(Dispatchers.IO) { Voice.listen { listening = 2 } }
+                            listening = 0
+                            when (heard) {
+                                is Voice.Result.Heard -> search(heard.text)
+                                is Voice.Result.Nothing -> Player.notice = "Didn't hear anything. Click the microphone and speak."
+                                is Voice.Result.Failed -> Player.notice = heard.message
+                            }
+                        }
+                    }) {
+                        Icon(Icons.Default.Mic, "Search by voice", tint = if (listening > 0) Color(0xFFFF4D4D) else LocalContentColor.current)
+                    }
+                }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search(value.text) }),
