@@ -44,7 +44,7 @@ chrome.webNavigation.onBeforeNavigate.addListener(async ({ tabId, frameId, url }
   chrome.runtime.sendNativeMessage(HOST, { url }, (reply) => {
     if (chrome.runtime.lastError || !reply?.ok) {
       // SmartTube isn't installed (or couldn't take it): the video plays here in Chrome as usual
-      console.warn("SmartTube links:", chrome.runtime.lastError?.message ?? reply);
+      console.warn("RedTV links:", chrome.runtime.lastError?.message ?? reply);
       return;
     }
     if (isBlank(prev)) chrome.tabs.remove(tabId).catch(() => {});
@@ -57,7 +57,7 @@ async function showState() {
   const on = await enabled();
   const s = on ? "" : "-off";
   chrome.action.setIcon({ path: { 16: `icon16${s}.png`, 48: `icon48${s}.png`, 128: `icon128${s}.png` } });
-  chrome.action.setTitle({ title: on ? "SmartTube links: on (click to turn off)" : "SmartTube links: off (click to turn on)" });
+  chrome.action.setTitle({ title: on ? "RedTV links: on (click to turn off)" : "RedTV links: off (click to turn on)" });
 }
 chrome.action.onClicked.addListener(async () => {
   await chrome.storage.local.set({ off: await enabled() });

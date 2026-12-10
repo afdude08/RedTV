@@ -37,7 +37,7 @@ import java.io.File
 import java.util.Properties
 
 /**
- * The app's settings, kept in %APPDATA%/SmartTube/settings.properties. Compose state, so the player and the
+ * The app's settings, kept in %APPDATA%/RedTV/settings.properties. Compose state, so the player and the
  * Settings page see each change at once; every change is saved straight away.
  */
 object Settings {
@@ -108,7 +108,7 @@ object Settings {
         props.setProperty(key, value.toString())
         runCatching {
             file.parentFile.mkdirs()
-            file.outputStream().use { props.store(it, "SmartTube settings") }
+            file.outputStream().use { props.store(it, "RedTV settings") }
         }.onFailure { System.err.println("Settings: couldn't save: $it") }
     }
 
@@ -174,6 +174,11 @@ fun SettingsScreen() {
                 Text(name)
             }
         }
+
+        Heading("About")
+        Text("RedTV ${System.getProperty("jpackage.app-version") ?: ""}".trim(), fontWeight = FontWeight.SemiBold)
+        Text("Built on SmartTube by Yuriy Liskov (github.com/yuliskov/SmartTube), open source under the MIT license.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.padding(8.dp))
     }
 }
@@ -187,12 +192,12 @@ private fun LinksSettings() {
     // The add-on is installed outside the app: look again now and then while this page is open
     LaunchedEffect(Unit) { while (!works) { kotlinx.coroutines.delay(2000); works = ChromeLinks.addonWorks } }
     val hint = Modifier.widthIn(max = 720.dp)
-    Text("Open YouTube links in SmartTube")
+    Text("Open YouTube links in RedTV")
     Text(
         if (works) "On: YouTube links you click in other apps and on websites play here. " +
-            "The SmartTube button in Chrome's toolbar turns it off and on."
+            "The RedTV button in Chrome's toolbar turns it off and on."
         else "YouTube links you click in Discord, email or on a website then play here (they go through Chrome for a moment). " +
-            "Every other link opens in Chrome as usual. It needs SmartTube's add-on in Chrome, set up once:",
+            "Every other link opens in Chrome as usual. It needs RedTV's add-on in Chrome, set up once:",
         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = hint,
     )
     if (!works) {
@@ -208,7 +213,7 @@ private fun LinksSettings() {
             Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = {
                 val dir = ChromeLinks.addonDir
-                message = if (dir == null) "The add-on's folder is missing from this copy of SmartTube."
+                message = if (dir == null) "The add-on's folder is missing from this copy of RedTV."
                 else {
                     java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(dir.path), null)
                     "Copied: ${dir.path}"
@@ -217,7 +222,7 @@ private fun LinksSettings() {
         }
         message?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
-    Text("Or copy a YouTube link and press Ctrl+V in SmartTube.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Or copy a YouTube link and press Ctrl+V in RedTV.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

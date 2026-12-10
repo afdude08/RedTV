@@ -29,12 +29,47 @@ public class Context {
     private final PackageManager packageManager = new PackageManager();
     private final AssetManager assets = new AssetManager();
 
+    /**
+     * The app was called SmartTube before: its data (settings, sign-in, search history, logs) moves to the new name's
+     * folder once. Renamed when possible; if not (a file in use), copied, the old folder left as it is.
+     */
+    private static void moveOldHome(File old, File home) {
+        if (home.exists() || !old.isDirectory()) {
+            return;
+        }
+        if (old.renameTo(home)) {
+            return;
+        }
+        try {
+            java.nio.file.Path from = old.toPath(), to = home.toPath();
+            try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(from)) {
+                for (java.nio.file.Path p : (Iterable<java.nio.file.Path>) paths::iterator) {
+                    java.nio.file.Path target = to.resolve(from.relativize(p).toString());
+                    if (java.nio.file.Files.isDirectory(p)) {
+                        java.nio.file.Files.createDirectories(target);
+                    } else {
+                        try {
+                            java.nio.file.Files.copy(p, target, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+                        } catch (java.io.IOException ignored) {
+                            // e.g. a log file the old app still has open
+                        }
+                    }
+                }
+            }
+        } catch (java.io.IOException e) {
+            System.err.println("Couldn't copy the old SmartTube data folder: " + e);
+        }
+    }
+
     public static synchronized File homeDir() {
         if (sHome == null) {
             String custom = System.getProperty("smarttube.home");
             String appData = System.getenv("APPDATA");
-            sHome = custom != null ? new File(custom)
-                    : new File(appData != null ? appData : System.getProperty("user.home"), "SmartTube");
+            File base = new File(appData != null ? appData : System.getProperty("user.home"));
+            sHome = custom != null ? new File(custom) : new File(base, "RedTV");
+            if (custom == null) {
+                moveOldHome(new File(base, "SmartTube"), sHome);
+            }
             sHome.mkdirs();
         }
         return sHome;

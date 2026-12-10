@@ -19,7 +19,7 @@ object ChromeLinks {
 
     /** This app's own .exe (null when not running as the installed app, e.g. from Gradle). */
     val exe: String? get() = ProcessHandle.current().info().command().orElse(null)
-        ?.takeIf { it.endsWith("SmartTube.exe", ignoreCase = true) }
+        ?.takeIf { it.endsWith("RedTV.exe", ignoreCase = true) }
 
     /** The add-on's folder (the one to pick in Chrome's "Load unpacked"). */
     val addonDir: File? get() = listOfNotNull(
@@ -64,7 +64,7 @@ object ChromeLinks {
             val manifest = File(android.content.Context.homeDir(), "chrome-host.json")
             manifest.parentFile.mkdirs()
             manifest.writeText(
-                """{"name":"$HOST","description":"SmartTube app for Windows","path":${quote(exe)},""" +
+                """{"name":"$HOST","description":"RedTV app for Windows","path":${quote(exe)},""" +
                     """"type":"stdio","allowed_origins":["chrome-extension://$ADDON_ID/"]}"""
             )
             for (browser in listOf("Google\\Chrome", "Microsoft\\Edge")) {
@@ -94,6 +94,8 @@ object ChromeLinks {
         }
         // The Start menu entry it made (the installer's own is in a SmartTube folder)
         File(System.getenv("APPDATA") ?: return, "Microsoft\\Windows\\Start Menu\\Programs\\SmartTube.lnk").delete()
+        // Renamed to RedTV: the old desktop shortcut, if the old installer left it
+        runCatching { File(System.getProperty("user.home"), "Desktop\\SmartTube.lnk").takeIf { it.isFile }?.delete() }
     }
 
     /** Open Chrome's extensions page (Windows can't open chrome:// links itself). */

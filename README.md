@@ -1,7 +1,8 @@
-# SmartTube for Windows (prototype)
+# RedTV: SmartTube for Windows (prototype)
 
-A Windows port of [SmartTube](https://github.com/yuliskov/SmartTube) that reuses SmartTube's own
-YouTube engine, [MediaServiceCore](https://github.com/yuliskov/MediaServiceCore), **unchanged**.
+RedTV is a Windows port of [SmartTube](https://github.com/yuliskov/SmartTube) that reuses SmartTube's own
+YouTube engine, [MediaServiceCore](https://github.com/yuliskov/MediaServiceCore), **unchanged** (one class,
+`SearchFilterHelper`, is replaced in `engine/src`, so search filters work in any combination).
 Only the Android platform underneath is replaced, so engine fixes made for Android carry over.
 
 ## Layout

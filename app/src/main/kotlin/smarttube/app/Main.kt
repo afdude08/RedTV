@@ -122,7 +122,7 @@ fun main(args: Array<String>) {
                 normalPlace?.let { Settings.saveWindowPlace(it.copy(maximized = windowState.placement == WindowPlacement.Maximized)) }
                 Player.close(); exitApplication()
             },
-            title = "SmartTube",
+            title = "RedTV",
             icon = androidx.compose.ui.res.painterResource("smarttube.png"),
             state = windowState,
             onPreviewKeyEvent = { pasteLink(it) || playerKeys(it) },
@@ -171,7 +171,7 @@ fun App() {
 
     Row(Modifier.fillMaxSize()) {
         if (!Player.fullscreen) NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-            Text("SmartTube", color = Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp,
+            Text("RedTV", color = Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp,
                 modifier = Modifier.padding(vertical = 14.dp))
             Section.entries.filter { it != Section.SEARCH }.forEach { s -> // search: the bar at the top
                 NavigationRailItem(
@@ -259,7 +259,7 @@ private fun NoticeBar() {
     }
 }
 
-/** Copies the log (stderr) to %APPDATA%/SmartTube/logs/app.log, so problems can be read when there is no console. */
+/** Copies the log (stderr) to %APPDATA%/RedTV/logs/app.log, so problems can be read when there is no console. */
 private fun logToFile() {
     runCatching {
         val dir = java.io.File(android.content.Context.homeDir(), "logs").apply { mkdirs() }
@@ -273,7 +273,7 @@ private fun logToFile() {
             override fun flush() { console.flush(); out.flush() }
         }
         System.setErr(java.io.PrintStream(tee, true, "UTF-8"))
-        System.err.println("---- SmartTube started ${java.time.LocalDateTime.now()} (dir ${System.getProperty("user.dir")})")
+        System.err.println("---- RedTV started ${java.time.LocalDateTime.now()} (dir ${System.getProperty("user.dir")})")
     }
 }
 

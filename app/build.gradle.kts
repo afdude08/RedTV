@@ -29,7 +29,7 @@ val bundleTools by tasks.registering(Copy::class) {
     val mpv = rootProject.file("mpv/libmpv-2.dll")
     check(mpv.isFile) { "mpv/libmpv-2.dll is missing (the player library)" }
     from(mpv, ffmpeg)
-    from(file("chrome-addon")) { into("chrome-addon") } // the "SmartTube links" add-on for Chrome
+    from(file("chrome-addon")) { into("chrome-addon") } // the "RedTV links" add-on for Chrome
     into(layout.buildDirectory.dir("bundled/windows"))
 }
 
@@ -39,10 +39,10 @@ compose.desktop {
         nativeDistributions {
             includeAllModules = true // the engine uses java.net.http, jdk.httpserver, ...
             targetFormats(TargetFormat.Msi)
-            packageName = "SmartTube"
-            packageVersion = "0.1.21"
-            description = "YouTube without ads - SmartTube for Windows"
-            vendor = "SmartTube"
+            packageName = "RedTV"
+            packageVersion = "0.1.22"
+            description = "RedTV - YouTube without ads (built on SmartTube)"
+            vendor = "RedTV"
             appResourcesRootDir.set(layout.buildDirectory.dir("bundled"))
             windows {
                 iconFile.set(project.file("icons/smarttube.ico"))
@@ -50,9 +50,9 @@ compose.desktop {
                 perUserInstall = true
                 dirChooser = false
                 menu = true // Start menu entry (Windows also lists apps for its defaults from there)
-                menuGroup = "SmartTube"
+                menuGroup = "RedTV"
                 shortcut = true // desktop shortcut
-                // The same for every version, so a new installer replaces the old one
+                // The same for every version, so a new installer replaces the old one (also the SmartTube-named ones before)
                 upgradeUuid = "6f1c2b7e-4a8d-4c3e-9b1f-5d2e8a7c3b10"
             }
         }

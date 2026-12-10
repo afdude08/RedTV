@@ -186,7 +186,7 @@ object Player {
             option("idle", "yes")
             option("keep-open", "no")
             option("hwdec", "auto-safe")
-            option("audio-client-name", "SmartTube")
+            option("audio-client-name", "RedTV")
             option("cursor-autohide-fs-only", "yes")
             // Keyboard and mouse go to the app (PlayerScreen's shortcuts, the canvas's clicks)
             option("input-default-bindings", "no")
