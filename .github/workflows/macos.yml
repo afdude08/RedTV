@@ -1,4 +1,4 @@
-# Builds RedTV for macOS (Apple Silicon) and keeps the .dmg as this run's artifact.
+# Builds RedTV for macOS, one .dmg for Apple silicon and one for Intel Macs, kept as this run's artifacts.
 # Runs by hand (Actions > macOS build > Run workflow, once this file is on the default branch) or for a pushed tag
 # named mac-* or v* (e.g. `git tag mac-test-1 && git push origin mac-test-1`, which works from any branch).
 # macOS runners count 10x against a private repository's Actions minutes, so it doesn't run on every push.
@@ -11,7 +11,11 @@ on:
 
 jobs:
   dmg:
-    runs-on: macos-15 # Apple Silicon
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel] # Apple silicon, Intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

@@ -15,7 +15,7 @@ codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
-arch=$(uname -m)
+arch=$(uname -m); [ "$arch" = x86_64 ] && arch=Intel # the name people see: RedTV-<version>-Intel.dmg
 stage=$(mktemp -d)/RedTV
 mkdir -p "$stage" "$out"
 cp -R "$app" "$stage/"
