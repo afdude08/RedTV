@@ -21,7 +21,7 @@ import java.util.concurrent.Executors
 
 /**
  * The player inside the app window: SabrStream (SmartTube's SABR code + ffmpeg) -> mpv (libmpv) drawing into
- * [canvas]. Seeking or changing quality starts a new SabrStream at that position.
+ * [canvas] (Windows), or rendering frames that [MacVideo] draws (macOS). Seeking or changing quality starts a new SabrStream at that position.
  * State is Compose state, read by PlayerScreen.
  */
 object Player {
@@ -114,7 +114,7 @@ object Player {
     var screenOff by mutableStateOf(false)
         private set
     private var fullscreenBefore = false
-    private val blankCursor = java.awt.Toolkit.getDefaultToolkit().createCustomCursor(
+    internal val blankCursor = java.awt.Toolkit.getDefaultToolkit().createCustomCursor(
         java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB), java.awt.Point(0, 0), "blank")
 
     fun turnScreenOff(on: Boolean, resume: Boolean = true) {
@@ -128,7 +128,7 @@ object Player {
         if (!on && resume && !live && !ended) seekTo(positionMs)
     }
 
-    /** mpv draws in a window inside this. Clicks on the video: pause; double-click: fullscreen. */
+    /** mpv draws in a window inside this (Windows only). Clicks on the video: pause; double-click: fullscreen. */
     val canvas: Canvas = Canvas().apply {
         background = Color.BLACK
         isFocusable = false
@@ -170,7 +170,7 @@ object Player {
     private val mpvLib by lazy { Mpv.load() }
     @Volatile private var mpvInstance: Mpv? = null
 
-    /** The mpv player: created on first use (on the worker), and again if it shut down. Null without libmpv-2.dll. */
+    /** The mpv player: created on first use (on the worker), and again if it shut down. Null without libmpv. */
     private val mpv: Mpv?
         get() = mpvInstance?.takeIf { it.isAlive } ?: synchronized(this) {
             mpvInstance?.takeIf { it.isAlive } ?: newMpv()?.also { mpvInstance = it }
@@ -194,6 +194,8 @@ object Player {
             option("input-default-bindings", "no")
             option("input-builtin-bindings", "no") // incl. "quit when the window closes"
             option("input-vo-keyboard", "no")
+            // macOS: no window of mpv's own; it renders frames for the app to draw (MacVideo)
+            if (windows.Platform.MAC) option("vo", "libmpv")
             // Read ahead: up to a minute / 256 MB, so a slow answer from YouTube doesn't stall playback
             option("cache", "yes")
             option("demuxer-readahead-secs", "60")
@@ -202,6 +204,10 @@ object Player {
             observe("time-pos")
             observe("pause")
             observe("paused-for-cache")
+            if (windows.Platform.MAC) {
+                observe("dwidth"); observe("dheight")
+                MacVideo.attach(this, lib)
+            }
         }
     }
 
@@ -221,6 +227,8 @@ object Player {
                     System.err.println("PlayerBuffering at t=$positionMs buffered=${stream?.bufferedUntilMs}")
                     if (System.currentTimeMillis() > watchFrom) lowerAuto("the download couldn't keep up")
                 } else if (status == "Buffering...") status = ""
+                "dwidth" -> MacVideo.videoWidth = e.value?.toIntOrNull() ?: 0
+                "dheight" -> MacVideo.videoHeight = e.value?.toIntOrNull() ?: 0
             }
             Mpv.Event.FileLoaded -> {
                 loading = false
@@ -322,7 +330,7 @@ object Player {
             if (gen != generation) return@execute
             stopStream()
             try {
-                if (mpv == null) { status = "The video player (libmpv-2.dll) is missing"; return@execute }
+                if (mpv == null) { status = "The video player (${Mpv.libraryName}) is missing"; return@execute }
                 val service = runBlocking { Engine.service() }
                 val formatInfo = service.mediaItemService.getFormatInfo(media.videoId)
                 if (gen != generation) return@execute
@@ -369,15 +377,23 @@ object Player {
         playingQuality = s.quality
         description = s.description
         ended = false
-        // The video panel may only just have been shown: mpv needs its native window
-        val deadline = System.currentTimeMillis() + 5_000
-        while (!canvas.isDisplayable && System.currentTimeMillis() < deadline) Thread.sleep(50)
-        m.set("wid", Native.getComponentID(canvas).toString())
+        attachWindow(m)
         m.set("volume", volume.toString())
         m.set("speed", speed.toString())
         m.set("pause", "no")
         loading = true
         m.command("loadfile", s.url)
+    }
+
+    /**
+     * On the worker, Windows: mpv draws into [canvas]'s native window. The video panel may only just have been shown, so
+     * wait for it. (macOS needs nothing here: mpv renders for MacVideo.)
+     */
+    private fun attachWindow(m: Mpv) {
+        if (windows.Platform.MAC) return
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!canvas.isDisplayable && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        m.set("wid", Native.getComponentID(canvas).toString())
     }
 
     /** On the worker: a live stream (YouTube's HLS address), played by mpv directly. */
@@ -413,9 +429,7 @@ object Player {
         offsetMs = 0; positionMs = 0; durationMs = 0
         description = "Live"
         ended = false
-        val deadline = System.currentTimeMillis() + 5_000
-        while (!canvas.isDisplayable && System.currentTimeMillis() < deadline) Thread.sleep(50)
-        m.set("wid", Native.getComponentID(canvas).toString())
+        attachWindow(m)
         m.set("volume", volume.toString())
         m.set("speed", "1")
         m.set("pause", "no")

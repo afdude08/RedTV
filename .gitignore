@@ -8,3 +8,4 @@ local.properties
 bin/
 obj/
 mpv/
+mpv-macos/

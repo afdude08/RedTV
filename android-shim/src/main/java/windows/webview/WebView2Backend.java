@@ -10,8 +10,8 @@ import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * A genuine embedded Microsoft Edge WebView2 (through {@link WebView2Host}). It keeps its real Windows
- * Edge identity: user-agent overrides (the generators ask for Fire TV or macOS) are ignored unless
+ * A genuine embedded web view through {@link WebView2Host}: Microsoft Edge WebView2 on Windows, WKWebView on macOS.
+ * It keeps its real identity: user-agent overrides (the generators ask for Fire TV or macOS) are ignored unless
  * -Dsmarttube.webview.userAgent=app.
  */
 public final class WebView2Backend implements WebViewBackend {
@@ -19,7 +19,7 @@ public final class WebView2Backend implements WebViewBackend {
     /** Reports uncaught errors as Android's console messages would ("Uncaught ..."), without DevTools. */
     private static final String ERROR_REPORTER =
             "(function(){if(window.__smarttubeErrors)return;window.__smarttubeErrors=1;" +
-            "function post(m,s,l){try{chrome.webview.postMessage({t:'error',m:String(m),s:String(s||''),l:l|0});}catch(e){}}" +
+            "function post(m,s,l){try{" + WebView2Host.POST + "({t:'error',m:String(m),s:String(s||''),l:l|0});}catch(e){}}" +
             "addEventListener('error',function(e){var m=e.message||String(e.error);" +
             "post(m.indexOf('Uncaught')===0?m:'Uncaught '+m,e.filename,e.lineno);});" +
             "addEventListener('unhandledrejection',function(e){post('Uncaught (in promise) '+e.reason,'',0);});})();";
@@ -38,7 +38,7 @@ public final class WebView2Backend implements WebViewBackend {
 
     @Override
     public String bridgeCall(String json) {
-        return "chrome.webview.postMessage({t:'bridge',p:" + json + "})";
+        return WebView2Host.POST + "({t:'bridge',p:" + json + "})";
     }
 
     private JsonObject params() {
@@ -91,7 +91,7 @@ public final class WebView2Backend implements WebViewBackend {
     @Override
     public void setUserAgent(String userAgent) {
         if (!"app".equalsIgnoreCase(System.getProperty("smarttube.webview.userAgent"))) {
-            Log.d(TAG, "Keeping WebView2's own user agent (asked for: " + userAgent + ")");
+            Log.d(TAG, "Keeping the web view's own user agent (asked for: " + userAgent + ")");
             return;
         }
         JsonObject p = params();
@@ -116,7 +116,7 @@ public final class WebView2Backend implements WebViewBackend {
             }
             case "loaded": listener.onLoaded(); break;
             case "crashed":
-                Log.e(TAG, "WebView2 process failed: " + (msg.has("kind") ? msg.get("kind").getAsString() : "?"));
+                Log.e(TAG, "Web view process failed: " + (msg.has("kind") ? msg.get("kind").getAsString() : "?"));
                 if (!destroyed) listener.onCrashed();
                 break;
             default: break;

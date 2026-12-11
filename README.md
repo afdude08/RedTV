@@ -50,6 +50,26 @@ gradlew :app:createDistributable                     # -> app\build\compose\bina
 
 Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
 
+## macOS (Apple Silicon)
+
+Built by GitHub Actions (`.github/workflows/macos.yml`, on a `macos-14` runner): run it from the Actions tab, or push a
+tag named `mac-*` (from any branch). The run's artifact is `RedTV-<version>-arm64.dmg`. What differs from Windows:
+
+| | Windows | macOS |
+|---|---|---|
+| Engine sources | `upstream/` (local clones) | `ci/fetch-upstream.sh`: the pinned commits + `ci/MediaServiceCore.patch` (refresh both when the engine changes) |
+| mpv, ffmpeg | `mpv/libmpv-2.dll`, `ffmpeg.exe` | Homebrew's, with all their libraries, made portable by `macos/bundle-tools.py` into `mpv-macos/` |
+| Video | mpv draws into the canvas's window (`wid`) | mpv's OpenGL render API; frames drawn by Compose (`MacVideo.kt`): AWT components have no native view to embed into on macOS |
+| PoToken web view | Edge WebView2 (`webview2-host`, C#) | WKWebView (`webkit-host/main.swift`, same JSON-lines protocol) |
+| Data | `%APPDATA%\RedTV` | `~/Library/Application Support/RedTV` |
+| Fullscreen / keep awake | Win32 window style / `SetThreadExecutionState` | system full screen / `caffeinate -i` |
+| New-video alerts | tray notice (click plays it) | Notification Center (no click action) |
+| Not on macOS | | Chrome links add-on, voice-typing button (macOS Dictation works in the search box) |
+
+Needs macOS 14 or newer (the Homebrew libraries are built for it). It's signed ad hoc, not with an Apple Developer ID,
+so the first time macOS refuses to open it: System Settings > Privacy & Security > "Open Anyway". If macOS still
+blocks a part of it, `xattr -dr com.apple.quarantine /Applications/RedTV.app` in Terminal clears the download mark.
+
 ## Status (step 1)
 
 - [x] Engine compiles on the desktop JVM with no source changes

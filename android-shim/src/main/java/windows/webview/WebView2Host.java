@@ -20,12 +20,20 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
- * The SmartTubeWebView2Host.exe helper (see webview2-host/): one process hosting genuine Microsoft Edge
- * WebView2 views, driven with JSON lines over its stdin/stdout. Profile: {@code <home>/webview2}.
+ * The web view helper: one process hosting genuine web views, driven with JSON lines over its stdin/stdout.
+ * <ul>
+ * <li>Windows: SmartTubeWebView2Host.exe (webview2-host/), Microsoft Edge WebView2. Profile: {@code <home>/webview2}.</li>
+ * <li>macOS: RedTVWebKitHost (webkit-host/main.swift), WKWebView (Safari's engine), same protocol.</li>
+ * </ul>
  */
 public final class WebView2Host {
     private static final String TAG = "WebView2Host";
-    private static final String EXE = "SmartTubeWebView2Host.exe";
+    private static final boolean MAC = windows.Platform.MAC;
+    private static final String EXE = MAC ? "RedTVWebKitHost" : "SmartTubeWebView2Host.exe";
+    /** The helper's folder in the app's resources, and its profile folder in the data folder. */
+    private static final String DIR = MAC ? "webkit" : "webview2";
+    /** The page's way to post a message to the helper (WebView2's, or a WKWebView message handler named "redtv"). */
+    public static final String POST = MAC ? "window.webkit.messageHandlers.redtv.postMessage" : "chrome.webview.postMessage";
     private static volatile WebView2Host instance;
 
     private final Process process;
@@ -40,7 +48,15 @@ public final class WebView2Host {
         if ("edge".equalsIgnoreCase(System.getProperty("smarttube.webview"))) return null;
         String explicit = System.getProperty("smarttube.webview2.host");
         if (explicit != null) return new File(explicit).isFile() ? new File(explicit) : null;
-        String[] relative = {
+        // Shipped with the installed app (its resources folder)
+        String resources = System.getProperty("compose.application.resources.dir");
+        if (resources != null) {
+            File shipped = new File(resources, DIR + "/" + EXE);
+            if (shipped.isFile()) return shipped;
+        }
+        String[] relative = MAC ? new String[] {
+                "app/build/webkit-host/" + EXE,                                 // development build (gradlew :app:buildWebKitHost)
+        } : new String[] {
                 "webview2/" + EXE,                                              // packaged next to the app
                 "webview2-host/bin/Release/net10.0-windows/" + EXE,             // development build
         };
@@ -67,7 +83,7 @@ public final class WebView2Host {
     }
 
     private WebView2Host(File exe) throws IOException {
-        File userData = new File(Context.homeDir(), "webview2");
+        File userData = new File(Context.homeDir(), DIR);
         process = new ProcessBuilder(exe.getAbsolutePath(), "--user-data", userData.getAbsolutePath())
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();
@@ -78,10 +94,10 @@ public final class WebView2Host {
         Runtime.getRuntime().addShutdownHook(new Thread(process::destroy));
         try {
             String version = ready.get(30, TimeUnit.SECONDS);
-            Log.i(TAG, "WebView2 runtime " + version);
+            Log.i(TAG, (MAC ? "WebKit " : "WebView2 runtime ") + version);
         } catch (Exception e) {
             process.destroy();
-            throw new IOException("WebView2 didn't start: " + e.getMessage(), e);
+            throw new IOException(EXE + " didn't start: " + e.getMessage(), e);
         }
     }
 
@@ -113,7 +129,7 @@ public final class WebView2Host {
             }
         } catch (IOException ignored) {
         }
-        IOException gone = new IOException("WebView2 host exited");
+        IOException gone = new IOException(EXE + " exited");
         ready.completeExceptionally(gone);
         pending.values().forEach(f -> f.completeExceptionally(gone));
         pending.clear();

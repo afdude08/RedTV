@@ -225,6 +225,10 @@ fun SettingsScreen() {
 @Composable
 private fun LinksSettings() {
     Heading("Links")
+    if (!windows.Platform.WINDOWS) { // the Chrome add-on is set up through Windows' registry
+        Text("Copy a YouTube link and press ⌘V in RedTV to play it.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
     var works by remember { mutableStateOf(ChromeLinks.addonWorks) }
     var message by remember { mutableStateOf<String?>(null) }
     // The add-on is installed outside the app: look again now and then while this page is open

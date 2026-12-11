@@ -1,0 +1,72 @@
+# Builds RedTV for macOS (Apple Silicon) and keeps the .dmg as this run's artifact.
+# Runs by hand (Actions > macOS build > Run workflow, once this file is on the default branch) or for a pushed tag
+# named mac-* or v* (e.g. `git tag mac-test-1 && git push origin mac-test-1`, which works from any branch).
+# macOS runners count 10x against a private repository's Actions minutes, so it doesn't run on every push.
+name: macOS build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['mac-*', 'v*']
+
+jobs:
+  dmg:
+    runs-on: macos-14 # Apple Silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: SmartTube's engine (pinned, with RedTV's patch)
+        run: sh ci/fetch-upstream.sh
+
+      - name: Android platform jar (only to compile the engine)
+        run: |
+          jar="$ANDROID_HOME/platforms/android-35/android.jar"
+          if [ ! -f "$jar" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" > /dev/null
+          fi
+          ls -l "$jar"
+          echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
+
+      - name: mpv and ffmpeg for macOS (from Homebrew, with their libraries)
+        run: |
+          brew install mpv
+          python3 macos/bundle-tools.py mpv-macos
+
+      - name: App icon
+        run: sh macos/make-icns.sh app/src/main/resources/smarttube.png app/build/RedTV.icns
+
+      - name: Build RedTV.app
+        run: ./gradlew --no-daemon :app:createDistributable -PandroidJar="$ANDROID_JAR" -PmacIcon="$PWD/app/build/RedTV.icns"
+
+      - name: Sign ad hoc and make the .dmg
+        id: dmg
+        run: |
+          dmg=$(sh macos/make-dmg.sh)
+          ls -lh "$dmg"
+          echo "name=$(basename "$dmg" .dmg)" >> "$GITHUB_OUTPUT"
+
+      - name: Quick check that it starts (its log)
+        continue-on-error: true
+        run: |
+          app=app/build/compose/binaries/main/app/RedTV.app
+          home=$(mktemp -d)
+          JAVA_TOOL_OPTIONS="-Dsmarttube.home=$home" "$app/Contents/MacOS/RedTV" > start.log 2>&1 &
+          pid=$!
+          sleep 40
+          kill $pid 2>/dev/null || true
+          cat start.log "$home/logs/app.log" 2>/dev/null | tail -n 80 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.dmg.outputs.name }}
+          path: app/build/dmg/*.dmg
+          compression-level: 0 # a .dmg is compressed already
+          if-no-files-found: error

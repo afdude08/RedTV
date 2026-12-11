@@ -1,0 +1,174 @@
+diff --git a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/CommentsService.java b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/CommentsService.java
+index 4247477..3f2a75d 100644
+--- a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/CommentsService.java
++++ b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/CommentsService.java
+@@ -7,4 +7,9 @@ public interface CommentsService {
+     Observable<CommentGroup> getCommentsObserve(String key);
+     Observable<Void> toggleLikeObserve(String key);
+     Observable<Void> toggleDislikeObserve(String key);
++    /**
++     * Posts a comment on a video as the signed-in account, or a reply to one of its comments (parentCommentId: the top comment of
++     * the thread; null for a new comment). Blocking. Throws, with YouTube's message, when it isn't posted.
++     */
++    void postComment(String videoId, String parentCommentId, String text);
+ }
+diff --git a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/data/MediaItemMetadata.java b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/data/MediaItemMetadata.java
+index a633990..67d310a 100644
+--- a/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/data/MediaItemMetadata.java
++++ b/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/data/MediaItemMetadata.java
+@@ -23,6 +23,10 @@ public interface MediaItemMetadata {
+     boolean isLive();
+     String getLiveChatKey();
+     String getCommentsKey();
++    /** The comments sorted newest first (null: none, or not known). */
++    default String getNewestCommentsKey() { return null; }
++    /** How many comments, as YouTube shows it ("2.4M"); null when not known. */
++    default String getCommentsCount() { return null; }
+     boolean isUpcoming();
+     String getChannelId();
+     String getParams();
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApi.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApi.kt
+index 4a17eac..56defe1 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApi.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApi.kt
+@@ -16,4 +16,12 @@ internal interface CommentsApi {
+     @Headers("Content-Type: application/json")
+     @POST("https://www.youtube.com/youtubei/v1/comment/perform_comment_action")
+     fun commentAction(@Body actionQuery: String): Call<Void?>
++
++    @Headers("Content-Type: application/json")
++    @POST("https://www.youtube.com/youtubei/v1/comment/create_comment")
++    fun createComment(@Body query: String): Call<com.google.gson.JsonObject?>
++
++    @Headers("Content-Type: application/json")
++    @POST("https://www.youtube.com/youtubei/v1/comment/create_comment_reply")
++    fun createReply(@Body query: String): Call<com.google.gson.JsonObject?>
+ }
+\ No newline at end of file
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApiParams.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApiParams.kt
+index 65fd614..bab208d 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApiParams.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsApiParams.kt
+@@ -10,6 +10,33 @@ internal object CommentsApiParams {
+         return PostDataHelper.createQueryTV(chatData)
+     }
+ 
++    /** A new comment on [videoId]: its params are {2: video id, 5: {1: 0}, 10: 7} (protobuf, as the YouTube apps send). */
++    fun getCreateCommentQuery(videoId: String, text: String): String =
++        PostDataHelper.createQueryTV("\"createCommentParams\":\"${params(videoId, null)}\",\"commentText\":${com.google.gson.Gson().toJson(text)}")
++
++    /** A reply to [commentId] on [videoId]: {2: video id, 4: comment id, 5: {1: 0}, 10: 7}. */
++    fun getCreateReplyQuery(videoId: String, commentId: String, text: String): String =
++        PostDataHelper.createQueryTV("\"createReplyParams\":\"${params(videoId, commentId)}\",\"commentText\":${com.google.gson.Gson().toJson(text)}")
++
++    private fun params(videoId: String, commentId: String?): String {
++        val out = java.io.ByteArrayOutputStream()
++        fun string(field: Int, s: String) {
++            val b = s.toByteArray()
++            out.write((field shl 3) or 2); varint(out, b.size); out.write(b)
++        }
++        string(2, videoId)
++        commentId?.let { string(4, it) }
++        out.write((5 shl 3) or 2); out.write(2); out.write(1 shl 3); out.write(0) // 5: {1: 0}
++        out.write(10 shl 3); out.write(7) // 10: 7
++        return java.util.Base64.getUrlEncoder().encodeToString(out.toByteArray()).replace("=", "%3D")
++    }
++
++    private fun varint(out: java.io.ByteArrayOutputStream, value: Int) {
++        var v = value
++        while (v >= 0x80) { out.write((v and 0x7F) or 0x80); v = v ushr 7 }
++        out.write(v)
++    }
++
+     fun getActionQuery(actionKey: String): String {
+         return PostDataHelper.createQueryTV(String.format(COMMENT_ACTION_TEMPLATE, actionKey))
+     }
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsServiceInt.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsServiceInt.kt
+index 529f1a8..631aa8e 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsServiceInt.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/comments/CommentsServiceInt.kt
+@@ -29,6 +29,24 @@ internal object CommentsServiceInt {
+         likeParam?.let { getActionResult(it) }
+     }
+ 
++    fun postComment(videoId: String, parentCommentId: String?, text: String) {
++        val query = if (parentCommentId != null) CommentsApiParams.getCreateReplyQuery(videoId, parentCommentId, text)
++            else CommentsApiParams.getCreateCommentQuery(videoId, text)
++        val call = if (parentCommentId != null) mApi.createReply(query) else mApi.createComment(query)
++        val response = RetrofitHelper.getResponse(call) ?: throw IllegalStateException("No answer from YouTube")
++        if (!response.isSuccessful) {
++            val message = runCatching { response.errorBody()?.string() }.getOrNull()
++                ?.let { Regex("\"message\":\\s*\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
++            throw IllegalStateException(message ?: "YouTube said ${response.code()}")
++        }
++        // A 200 can still say no (e.g. a comment YouTube holds back): it then has no new comment in it
++        val body = response.body()?.toString().orEmpty()
++        if (!body.contains("createCommentAction") && !body.contains("createCommentReplyAction") && !body.contains("commentRenderer")
++            && !body.contains("commentViewModel")) {
++            System.err.println("CommentsServiceInt: posted, unexpected answer: ${body.take(600)}")
++        }
++    }
++
+     private fun getCommentsResult(commentsKey: String) = RetrofitHelper.get(mApi.getComments(CommentsApiParams.getCommentsQuery(commentsKey)))
+ 
+     private fun getActionResult(actionKey: String) = RetrofitHelper.get(mApi.commentAction(CommentsApiParams.getActionQuery(actionKey)))
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonItems.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonItems.kt
+index c256267..f8a1837 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonItems.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonItems.kt
+@@ -701,5 +701,6 @@ internal data class OverlayPanelHeaderRenderer(
+ 
+ internal data class EngagementPanelTitleHeaderRenderer(
+     val menu: Menu?,
+-    val title: TextItem?
++    val title: TextItem?,
++    val contextualInfo: TextItem?
+ )
+\ No newline at end of file
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/gen/WatchNextHelper.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/gen/WatchNextHelper.kt
+index 7692924..600b987 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/gen/WatchNextHelper.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/gen/WatchNextHelper.kt
+@@ -188,6 +188,8 @@ internal fun List<ContinuationItem?>.getContinuationToken(): String? = firstNotN
+ internal fun EngagementPanel.getTopCommentsToken(): String? = getSubMenuItems()?.getOrNull(0)?.continuation?.getContinuationToken() ?:
+     getSections()?.firstNotNullOfOrNull { it?.itemSectionRenderer?.continuations?.getContinuationToken() }
+ internal fun EngagementPanel.getNewCommentsToken(): String? = getSubMenuItems()?.getOrNull(1)?.continuation?.getContinuationToken()
++internal fun EngagementPanel.getCommentsCount(): String? =
++    engagementPanelSectionListRenderer?.header?.engagementPanelTitleHeaderRenderer?.contextualInfo?.getText()
+ internal fun EngagementPanel.isCommentsSection(): Boolean = engagementPanelSectionListRenderer?.panelIdentifier == "comment-item-section"
+ internal fun EngagementPanel.isDescriptionSection(): Boolean = engagementPanelSectionListRenderer?.panelIdentifier == "video-description-ep-identifier"
+ internal fun EngagementPanel.isCollaboratorSection(): Boolean = engagementPanelSectionListRenderer?.identifier?.tag?.startsWith("channel-actions-panel-") ?: false
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/impl/MediaItemMetadataImpl.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/impl/MediaItemMetadataImpl.kt
+index 2cad49f..980f82c 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/impl/MediaItemMetadataImpl.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/next/v2/impl/MediaItemMetadataImpl.kt
+@@ -261,6 +261,14 @@ internal data class MediaItemMetadataImpl(private val watchNextResult: WatchNext
+         return commentsKeyItem
+     }
+ 
++    override fun getNewestCommentsKey(): String? {
++        return commentsPanel?.getNewCommentsToken()
++    }
++
++    override fun getCommentsCount(): String? {
++        return commentsPanel?.getCommentsCount()
++    }
++
+     override fun isUpcoming(): Boolean {
+         return isUpcomingItem
+     }
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeCommentsService.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeCommentsService.kt
+index 708c599..de39fe3 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeCommentsService.kt
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeCommentsService.kt
+@@ -27,6 +27,10 @@ internal object YouTubeCommentsService: CommentsService {
+         return RxHelper.fromRunnable { toggleLike(key) }
+     }
+ 
++    override fun postComment(videoId: String, parentCommentId: String?, text: String) {
++        CommentsServiceInt.postComment(videoId, parentCommentId, text)
++    }
++
+     override fun toggleDislikeObserve(key: String?): Observable<Void> {
+         return RxHelper.fromRunnable { toggleDislike(key) }
+     }

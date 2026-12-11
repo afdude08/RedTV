@@ -58,6 +58,7 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
@@ -93,8 +94,9 @@ fun main(args: Array<String>) {
     link?.let { Nav.openLink(it) }
     Thread { ChromeLinks.setUp() }.start()
 
-    // Menus as separate windows, so they show above the video (the video is a native window on top of everything else)
-    System.setProperty("compose.layers.type", "WINDOW")
+    // Windows: menus as separate windows, so they show above the video (the video is a native window on top of
+    // everything else). macOS draws the video inside the window itself (MacVideo), so menus need nothing special.
+    if (windows.Platform.WINDOWS) System.setProperty("compose.layers.type", "WINDOW")
     if (System.getProperty("smarttube.log") == null) System.setProperty("smarttube.log", "i")
     logToFile()
     Engine.start()
@@ -129,7 +131,8 @@ fun main(args: Array<String>) {
             state = windowState,
             onPreviewKeyEvent = { pasteLink(it) || playerKeys(it) },
         ) {
-            LaunchedEffect(Player.fullscreen) { if (Player.fullscreen) Player.mini = false; Fullscreen.set(window, Player.fullscreen) }
+            LaunchedEffect(Player.fullscreen) { if (Player.fullscreen) Player.mini = false; Fullscreen.set(window, windowState, Player.fullscreen) }
+            LaunchedEffect(windowState) { snapshotFlow { windowState.placement }.collect { Fullscreen.onPlacementChanged(it) } }
             MiniWindow(window, windowState)
             // A link from another program: show the window (restore it if minimized) and bring it to the front
             LaunchedEffect(Unit) { Nav.window = window }
@@ -291,7 +294,7 @@ private fun NoticeBar() {
     }
 }
 
-/** Copies the log (stderr) to %APPDATA%/RedTV/logs/app.log, so problems can be read when there is no console. */
+/** Copies the log (stderr) to <data folder>/logs/app.log, so problems can be read when there is no console. */
 private fun logToFile() {
     runCatching {
         val dir = java.io.File(android.content.Context.homeDir(), "logs").apply { mkdirs() }
@@ -309,9 +312,9 @@ private fun logToFile() {
     }
 }
 
-/** Ctrl+V with a YouTube link on the clipboard: open it (anything else is pasted as usual). */
+/** Ctrl+V (Cmd+V on a Mac) with a YouTube link on the clipboard: open it (anything else is pasted as usual). */
 private fun pasteLink(event: androidx.compose.ui.input.key.KeyEvent): Boolean {
-    if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || !event.isCtrlPressed ||
+    if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || !(event.isCtrlPressed || event.isMetaPressed) ||
         event.key != androidx.compose.ui.input.key.Key.V) return false
     val text = runCatching {
         java.awt.Toolkit.getDefaultToolkit().systemClipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String

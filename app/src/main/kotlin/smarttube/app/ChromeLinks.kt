@@ -30,8 +30,8 @@ object ChromeLinks {
     /** True when the add-on has sent a link (so it's installed and working). */
     val addonWorks: Boolean get() = seenFile.isFile
 
-    /** Started by Chrome for the add-on. */
-    fun isAddonCall(args: Array<String>) = args.any { it.startsWith("chrome-extension://") }
+    /** Started by Chrome for the add-on (Windows only: the add-on's set-up is Windows' registry). */
+    fun isAddonCall(args: Array<String>) = windows.Platform.WINDOWS && args.any { it.startsWith("chrome-extension://") }
 
     /** Take one link from the add-on: give it to the open SmartTube, or start one with it; then answer. */
     fun serveAddon() {
@@ -59,6 +59,7 @@ object ChromeLinks {
 
     /** At start: tell Chrome (and Edge) where SmartTube is, and take away the old "SmartTube as a browser" entries. */
     fun setUp() {
+        if (!windows.Platform.WINDOWS) return
         val exe = exe ?: return
         runCatching {
             val manifest = File(android.content.Context.homeDir(), "chrome-host.json")
@@ -100,6 +101,7 @@ object ChromeLinks {
 
     /** Open Chrome's extensions page (Windows can't open chrome:// links itself). */
     fun openChromeExtensions(): Boolean {
+        if (!windows.Platform.WINDOWS) return false
         val chrome = listOf(WinReg.HKEY_CURRENT_USER, WinReg.HKEY_LOCAL_MACHINE).firstNotNullOfOrNull { root ->
             runCatching {
                 Advapi32Util.registryGetStringValue(root, "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe", "")

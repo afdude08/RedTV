@@ -12,7 +12,7 @@ import java.awt.event.KeyEvent
  */
 object Voice {
     /** Start Windows voice typing in the focused text box (as if Win+H were pressed). */
-    fun startVoiceTyping(): Boolean = runCatching {
+    fun startVoiceTyping(): Boolean = windows.Platform.WINDOWS && runCatching {
         Robot().apply {
             keyPress(KeyEvent.VK_WINDOWS)
             keyPress(KeyEvent.VK_H)

@@ -7,7 +7,8 @@ import java.io.File
 
 /**
  * The few libmpv calls the player needs (mpv's C client API, client.h), via JNA.
- * libmpv-2.dll is found by [Mpv.find]; mpv draws into a native window given as the "wid" option.
+ * libmpv (libmpv-2.dll / libmpv.2.dylib) is found by [Mpv.load]. On Windows mpv draws into a native window given as
+ * the "wid" option; on macOS it renders through its render API (render.h) for [MacVideo].
  */
 @Suppress("FunctionName")
 interface MpvLib : Library {
@@ -24,6 +25,13 @@ interface MpvLib : Library {
     fun mpv_request_log_messages(ctx: Pointer, minLevel: String): Int
     fun mpv_wait_event(ctx: Pointer, timeout: Double): Pointer
     fun mpv_error_string(error: Int): String
+    // render.h (macOS: mpv renders frames for the app to draw)
+    fun mpv_render_context_create(res: com.sun.jna.ptr.PointerByReference, mpv: Pointer, params: Pointer): Int
+    fun mpv_render_context_set_update_callback(ctx: Pointer, callback: MacVideo.UpdateCallback?, callbackCtx: Pointer?)
+    fun mpv_render_context_update(ctx: Pointer): Long
+    fun mpv_render_context_render(ctx: Pointer, params: Pointer): Int
+    fun mpv_render_context_report_swap(ctx: Pointer)
+    fun mpv_render_context_free(ctx: Pointer)
 }
 
 /** One mpv player instance. Thread-safe (libmpv is). Events arrive on its own thread via [onEvent]. */
@@ -44,6 +52,12 @@ class Mpv(lib: MpvLib, private val onEvent: (Event) -> Unit) {
 
     /** False once mpv has shut down (it can't be used any more; make a new one). */
     val isAlive: Boolean get() = alive
+
+    /** The mpv_handle (for the render API). */
+    val handle: Pointer get() = ctx
+
+    /** Runs before mpv is destroyed (macOS: the render context has to go first). */
+    @Volatile var beforeDestroy: (() -> Unit)? = null
 
     fun option(name: String, value: String) = check(mpv.mpv_set_option_string(ctx, name, value), "option $name=$value")
     fun set(name: String, value: String) = check(mpv.mpv_set_property_string(ctx, name, value), "set $name=$value")
@@ -66,6 +80,7 @@ class Mpv(lib: MpvLib, private val onEvent: (Event) -> Unit) {
         alive = false
         if (destroyed) return
         destroyed = true
+        runCatching { beforeDestroy?.invoke() }
         mpv.mpv_terminate_destroy(ctx)
     }
 
@@ -118,27 +133,34 @@ class Mpv(lib: MpvLib, private val onEvent: (Event) -> Unit) {
         private const val EVENT_PLAYBACK_RESTART = 21
         private const val EVENT_PROPERTY_CHANGE = 22
 
+        /** The player library's file name on this system. */
+        val libraryName = if (windows.Platform.MAC) "libmpv.2.dylib" else "libmpv-2.dll"
+
         /**
-         * libmpv-2.dll: -Dsmarttube.mpv=<path>, else mpv\libmpv-2.dll (or libmpv-2.dll) next to the app or in the
-         * working folder and its parents, else wherever Windows finds it (PATH). Null if there is none.
+         * libmpv: -Dsmarttube.mpv=<path>, else the one shipped in the app's resources folder, else mpv/ (Windows) or
+         * mpv-macos/ (macOS) next to the app or in the working folder and its parents, else wherever the system finds
+         * it (PATH; on macOS also Homebrew's). Null if there is none.
          */
         fun load(): MpvLib? {
+            val name = libraryName
             val candidates = buildList {
                 System.getProperty("smarttube.mpv")?.let { add(File(it)) }
                 // The installed app: shipped in its resources folder
-                System.getProperty("compose.application.resources.dir")?.let { add(File(it, "libmpv-2.dll")) }
+                System.getProperty("compose.application.resources.dir")?.let { add(File(it, name)) }
                 val dirs = buildList {
                     ProcessHandle.current().info().command().orElse(null)?.let { add(File(it).parentFile) }
                     var d: File? = File(System.getProperty("user.dir")).absoluteFile
                     while (d != null) { add(d); d = d.parentFile }
                 }
-                dirs.filterNotNull().forEach { add(File(it, "mpv/libmpv-2.dll")); add(File(it, "app/libmpv-2.dll")); add(File(it, "libmpv-2.dll")) }
+                val folder = if (windows.Platform.MAC) "mpv-macos" else "mpv"
+                dirs.filterNotNull().forEach { add(File(it, "$folder/$name")); add(File(it, "app/$name")); add(File(it, name)) }
+                if (windows.Platform.MAC) { add(File("/opt/homebrew/lib/$name")); add(File("/usr/local/lib/$name")) }
             }
-            val path = candidates.firstOrNull { it.isFile }?.absolutePath ?: "libmpv-2"
+            val path = candidates.firstOrNull { it.isFile }?.absolutePath ?: if (windows.Platform.MAC) "mpv" else "libmpv-2"
             return try {
                 Native.load(path, MpvLib::class.java)
             } catch (e: UnsatisfiedLinkError) {
-                System.err.println("mpv: libmpv-2.dll not found ($path): ${e.message}")
+                System.err.println("mpv: $name not found ($path): ${e.message}")
                 null
             }
         }

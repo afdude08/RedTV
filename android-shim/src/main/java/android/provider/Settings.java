@@ -3,7 +3,7 @@ package android.provider;
 import android.content.ContentResolver;
 
 /**
- * Android's system settings. On Windows the only ones asked for are the device's name (shown to phones as the
+ * Android's system settings. On the desktop the only ones asked for are the device's name (shown to phones as the
  * screen they cast to): the computer's name.
  */
 public final class Settings {
@@ -12,8 +12,7 @@ public final class Settings {
 
     static String get(String name) {
         if ("bluetooth_name".equals(name) || "device_name".equals(name)) {
-            String computer = java.lang.System.getenv("COMPUTERNAME");
-            return computer != null && !computer.isEmpty() ? computer : null;
+            return windows.Platform.computerName();
         }
         return null;
     }

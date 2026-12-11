@@ -23,8 +23,9 @@ import windows.webview.WebView2Host;
 import windows.webview.WebViewBackend;
 
 /**
- * Android's WebView on Windows. Backed by a genuine embedded Microsoft Edge WebView2 when the
- * SmartTubeWebView2Host helper is available, otherwise by a tab of a hidden headless Edge.
+ * Android's WebView on the desktop. Windows: backed by a genuine embedded Microsoft Edge WebView2 when the
+ * SmartTubeWebView2Host helper is available, otherwise by a tab of a hidden headless Edge. macOS: a genuine
+ * WKWebView in the RedTVWebKitHost helper (there is no fallback: YouTube doesn't trust headless browsers).
  * Covers what SmartTube's BotGuard/PoToken generators use: loadDataWithBaseURL, evaluateJavascript,
  * addJavascriptInterface, console errors and renderer crashes.
  */
@@ -60,8 +61,11 @@ public class WebView {
                 try {
                     b = new WebView2Backend(listener);
                 } catch (IOException | RuntimeException e) {
+                    if (windows.Platform.MAC) throw new IOException("the WebKit helper didn't start: " + e.getMessage(), e);
                     Log.w(TAG, "WebView2 unavailable, using headless Edge: " + e.getMessage());
                 }
+            } else if (windows.Platform.MAC) {
+                throw new IOException("the WebKit helper (RedTVWebKitHost) is missing");
             }
             backend = b != null ? b : new CdpBackend(listener);
         } catch (IOException e) {
@@ -69,7 +73,8 @@ public class WebView {
         }
         if (!loggedBackend) {
             loggedBackend = true;
-            Log.i(TAG, "Using " + (backend instanceof WebView2Backend ? "Microsoft Edge WebView2" : "headless Edge (DevTools)"));
+            Log.i(TAG, "Using " + (backend instanceof WebView2Backend
+                    ? (windows.Platform.MAC ? "WebKit (WKWebView)" : "Microsoft Edge WebView2") : "headless Edge (DevTools)"));
         }
     }
 

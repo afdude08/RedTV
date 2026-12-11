@@ -5,10 +5,13 @@ import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinUser
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowState
 
 /**
  * Real fullscreen on Windows, the way video players do it: drop the window's frame and cover its monitor
  * (Compose's Fullscreen placement only maximizes on Windows, under a visible title bar and taskbar).
+ * On macOS, Compose's Fullscreen placement is the system's own full screen (a space of its own).
  */
 object Fullscreen {
     private const val WS_CAPTION = 0x00C00000
@@ -17,11 +20,32 @@ object Fullscreen {
     private const val SWP_NOZORDER = 0x0004
     private const val SWP_NOOWNERZORDER = 0x0200
 
+    /** macOS: left full screen the system's way (green button, Esc, a swipe): the player leaves it too. */
+    fun onPlacementChanged(placement: WindowPlacement) {
+        if (windows.Platform.MAC && macBefore != null && placement != WindowPlacement.Fullscreen) {
+            macBefore = null
+            Player.fullscreen = false
+        }
+    }
+
     private var savedStyle = 0
     private var savedRect: WinDef.RECT? = null
 
-    fun set(window: java.awt.Window, on: Boolean) {
-        if (!System.getProperty("os.name").startsWith("Windows")) return
+    /** macOS: the placement before full screen (null: not in a full screen of the player's). */
+    private var macBefore: WindowPlacement? = null
+
+    fun set(window: java.awt.Window, state: WindowState, on: Boolean) {
+        if (windows.Platform.MAC) {
+            if (on && macBefore == null) {
+                macBefore = state.placement
+                state.placement = WindowPlacement.Fullscreen
+            } else if (!on) {
+                macBefore?.let { state.placement = it }
+                macBefore = null
+            }
+            return
+        }
+        if (!windows.Platform.WINDOWS) return
         val hwnd = WinDef.HWND(Native.getComponentPointer(window) ?: return)
         val user32 = User32.INSTANCE
         if (on) {

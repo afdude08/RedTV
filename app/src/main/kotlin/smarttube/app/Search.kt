@@ -280,8 +280,9 @@ fun SearchBox(onSearch: (String) -> Unit, modifier: Modifier = Modifier, autoFoc
                     if (value.text.isNotEmpty()) IconButton(onClick = { value = TextFieldValue(""); SearchState.text = ""; open = true; focus.requestFocus() }) {
                         Icon(Icons.Default.Close, "Clear")
                     }
-                    // Search by voice: Windows' speech recognition hears it, then it's searched for
-                    IconButton(onClick = {
+                    // Search by voice: Windows' speech recognition hears it, then it's searched for. Windows only: on a
+                    // Mac, the system's own Dictation (the microphone key, or Fn twice) types into the box as usual.
+                    if (windows.Platform.WINDOWS) IconButton(onClick = {
                         // Windows voice typing types what's said into the box (searched once the words stop)
                         value = TextFieldValue(""); SearchState.text = ""; open = false
                         Player.notice = null

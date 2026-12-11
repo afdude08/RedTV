@@ -105,10 +105,14 @@ class SabrStream(
     }
 
     companion object {
-        /** [name].exe shipped with the installed app (its resources folder), else on PATH. */
-        fun findTool(name: String): String? =
-            System.getProperty("compose.application.resources.dir")?.let { File(it, "$name.exe") }?.takeIf { it.isFile }?.absolutePath
-                ?: System.getenv("PATH")?.split(File.pathSeparator)
-                ?.map { File(it, "$name.exe") }?.firstOrNull { it.isFile }?.absolutePath
+        /** The program [name] (name.exe on Windows) shipped with the installed app (its resources folder), else on PATH. */
+        fun findTool(name: String): String? {
+            val file = if (System.getProperty("os.name").startsWith("Windows")) "$name.exe" else name
+            val dirs = listOfNotNull(System.getProperty("compose.application.resources.dir")) +
+                System.getenv("PATH").orEmpty().split(File.pathSeparator).filter { it.isNotEmpty() } +
+                // Apps started from the macOS Finder get a short PATH without Homebrew's folders
+                listOf("/opt/homebrew/bin", "/usr/local/bin")
+            return dirs.map { File(it, file) }.firstOrNull { it.isFile && it.canExecute() }?.absolutePath
+        }
     }
 }

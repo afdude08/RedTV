@@ -9,7 +9,7 @@ import java.io.File;
 
 /**
  * The Windows "application": one context for the whole app. Data lives in
- * %APPDATA%\SmartTube (override with -Dsmarttube.home=...).
+ * %APPDATA%\RedTV on Windows, ~/Library/Application Support/RedTV on macOS (override with -Dsmarttube.home=...).
  */
 public class Context {
     public static final int MODE_PRIVATE = 0;
@@ -71,7 +71,9 @@ public class Context {
         if (sHome == null) {
             String custom = System.getProperty("smarttube.home");
             String appData = System.getenv("APPDATA");
-            File base = new File(appData != null ? appData : System.getProperty("user.home"));
+            File base = appData != null ? new File(appData)
+                    : windows.Platform.MAC ? new File(System.getProperty("user.home"), "Library/Application Support")
+                    : new File(System.getProperty("user.home"));
             sHome = custom != null ? new File(custom) : new File(base, "RedTV");
             if (custom == null) {
                 moveOldHome(new File(base, "SmartTube"), sHome);

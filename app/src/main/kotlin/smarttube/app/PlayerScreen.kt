@@ -123,7 +123,8 @@ fun PlayerScreen() {
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                SwingPanel(background = Color.Black, modifier = Modifier.fillMaxSize(), factory = { Player.canvas })
+                if (windows.Platform.MAC) MacVideo.VideoPanel()
+                else SwingPanel(background = Color.Black, modifier = Modifier.fillMaxSize(), factory = { Player.canvas })
             }
             if (mini) MiniControls() else if (!Player.screenOff) Controls()
             if (!Player.fullscreen && !mini) DescriptionBox()

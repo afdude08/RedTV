@@ -26,6 +26,7 @@ object Alerts {
     fun restart() {
         job?.cancel()
         if (!Settings.newVideoAlerts) { removeTray(); return }
+        // (macOS: notices go through Notification Center, see notifyMac; no tray icon)
         job = scope.launch {
             delay(60_000) // let the app start first
             while (true) {
@@ -56,10 +57,23 @@ object Alerts {
     }
 
     private fun notify(title: String, text: String) {
+        if (windows.Platform.MAC) { notifyMac(title, text); return }
         javax.swing.SwingUtilities.invokeLater {
             val icon = tray ?: runCatching { addTray() }.onFailure { System.err.println("Alerts: no tray: $it") }.getOrNull() ?: return@invokeLater
             icon.displayMessage(title, text, java.awt.TrayIcon.MessageType.INFO)
         }
+    }
+
+    /**
+     * macOS: a notice from the system's Notification Center (no icon in the menu bar). Clicking it can't play the video
+     * (macOS opens Script Editor for these), so it only tells: the video is at the top of Subscriptions.
+     */
+    private fun notifyMac(title: String, text: String) {
+        fun quote(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        runCatching {
+            ProcessBuilder("/usr/bin/osascript", "-e", "display notification ${quote(text)} with title ${quote(title)} subtitle \"RedTV\"")
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+        }.onFailure { System.err.println("Alerts: no notice: $it") }
     }
 
     /** The RedTV icon by the clock: needed for Windows to show the notices. Clicking it (or a notice) plays the video. */

@@ -27,7 +27,7 @@ object Remote {
     var connected by mutableStateOf<String?>(null)
         private set
     /** What phones see this computer as. */
-    val screenName = "${System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: "Windows PC"} (RedTV)"
+    val screenName = "${windows.Platform.computerName() ?: if (windows.Platform.MAC) "Mac" else "Windows PC"} (RedTV)"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var listener: io.reactivex.disposables.Disposable? = null
