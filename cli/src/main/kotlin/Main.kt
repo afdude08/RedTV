@@ -76,6 +76,92 @@ fun main(args: Array<String>) {
             }
             true
         }
+        // find <text>: Home and Music cards whose title has the text, with what kind of card each is
+        "find" -> {
+            for ((where, obs) in listOf("home" to service.contentService.homeObserve, "music" to service.contentService.musicObserve))
+                runCatching { obs.blockingIterable().flatten() }.getOrDefault(emptyList()).forEach { g ->
+                    g.mediaItems.orEmpty().filter { it.title.orEmpty().contains(rest, true) || it.author.orEmpty().contains(rest, true) }.forEach {
+                        println("   $where/'${g.title}': ${it.title} | type=${it.type} video=${it.videoId} list=${it.playlistId} ch=${it.channelId} author=${it.author}")
+                    }
+                }
+            true
+        }
+        // tryclients <continuation>: which YouTube client interfaces take the TV sign-in for reading comments (status, size, has reply params)
+        "tryclients" -> {
+            com.liskovsoft.youtubeapi.service.YouTubeSignInService.instance().checkAuth()
+            val auth = YouTubeSignInAuth.header()
+            println("   signed in: ${auth != null}")
+            val http = java.net.http.HttpClient.newHttpClient()
+            for ((name, ver) in listOf("WEB" to "2.20250101.00.00", "MWEB" to "2.20250101.01.00", "ANDROID" to "19.44.38", "IOS" to "19.45.4", "TVHTML5" to "7.20250101.10.00")) {
+                val body = """{"context":{"client":{"clientName":"$name","clientVersion":"$ver","hl":"en","gl":"US"}},"continuation":"${args.getOrNull(1)}"}"""
+                val req = java.net.http.HttpRequest.newBuilder(java.net.URI("https://www.youtube.com/youtubei/v1/next?prettyPrint=false"))
+                    .header("Content-Type", "application/json").header("Authorization", auth ?: "")
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build()
+                val res = http.send(req, java.net.http.HttpResponse.BodyHandlers.ofString())
+                val text = res.body()
+                java.io.File("build/try-$name.json").writeText(text)
+                println("   $name: ${res.statusCode()} ${text.length} bytes, replyParams=${text.contains("createReplyParams")}, signInModal=${text.contains("Sign in to continue")}, err=${Regex("\"message\":\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)}")
+            }
+            true
+        }
+        // dataapi: what the sign-in's token is allowed (its scopes) and whether the YouTube Data API takes it (a read only)
+        "dataapi" -> {
+            com.liskovsoft.youtubeapi.service.YouTubeSignInService.instance().checkAuth()
+            val auth = YouTubeSignInAuth.header() ?: ""
+            val http = java.net.http.HttpClient.newHttpClient()
+            fun get(url: String, withAuth: Boolean) = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI(url))
+                .apply { if (withAuth) header("Authorization", auth) }.GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString())
+            val info = get("https://oauth2.googleapis.com/tokeninfo?access_token=${auth.substringAfter(' ')}", false)
+            println("   tokeninfo ${info.statusCode()}: " + Regex("\"(scope|azp|expires_in)\":\\s*\"([^\"]+)\"").findAll(info.body()).joinToString("; ") { "${it.groupValues[1]}=${it.groupValues[2]}" })
+            val r = get("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet&videoId=dQw4w9WgXcQ&maxResults=1", true)
+            println("   commentThreads ${r.statusCode()}: ${r.body().take(400).replace("\n", " ")}")
+            true
+        }
+        // tvreply: does the TV interface take a reply at all? Sent to a made-up video and comment, so nothing can be posted
+        "tvreply" -> {
+            com.liskovsoft.youtubeapi.service.YouTubeSignInService.instance().checkAuth()
+            val auth = YouTubeSignInAuth.header() ?: ""
+            fun pb(field: Int, s: String) = byteArrayOf(((field shl 3) or 2).toByte(), s.length.toByte()) + s.toByteArray()
+            val params = java.util.Base64.getUrlEncoder().encodeToString(pb(2, "zzzzzzzzzzz") + pb(4, "UgzNOTAREALCOMMENTxxxxxxxx") + byteArrayOf(0x2a, 2, 8, 0))
+            val http = java.net.http.HttpClient.newHttpClient()
+            for (path in listOf("comment/create_comment_reply", "comment/create_comment")) {
+                val field = if (path.endsWith("reply")) "createReplyParams" else "createCommentParams"
+                val body = """{"context":{"client":{"clientName":"TVHTML5","clientVersion":"7.20250101.10.00","hl":"en","gl":"US"}},"$field":"$params","commentText":"test"}"""
+                val res = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI("https://www.youtube.com/youtubei/v1/$path?prettyPrint=false"))
+                    .header("Content-Type", "application/json").header("Authorization", auth)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build(), java.net.http.HttpResponse.BodyHandlers.ofString())
+                println("   $path: ${res.statusCode()} ${res.body().take(300)}")
+            }
+            true
+        }
+        // watched <videoId> <seconds>: report watching it to that point (what the app does while playing), as YouTube history
+        "watched" -> {
+            val id = args.getOrNull(1) ?: ""
+            service.mediaItemService.updateHistoryPosition(id, args.getOrNull(2)?.toFloatOrNull() ?: 30f)
+            println("   reported $id"); true
+        }
+        // thread <videoId> <text>: the top comment containing the text, and all its replies as YouTube has them now
+        "thread" -> {
+            val md = service.mediaItemService.getMetadataObserve(args.getOrNull(1) ?: "").blockingFirst()
+            val want = args.drop(2).joinToString(" ")
+            var key: String? = md.commentsKey
+            var top: com.liskovsoft.mediaserviceinterfaces.data.CommentItem? = null
+            var pages = 0
+            while (top == null && key != null && pages++ < 10) {
+                val g = service.commentsService.getCommentsObserve(key).blockingFirst()
+                top = g.comments.orEmpty().firstOrNull { it.message.orEmpty().contains(want, true) }
+                key = g.nextCommentsKey
+            }
+            println("   top: ${top?.authorName}: ${top?.message} (${top?.replyCount})")
+            var rk = top?.nestedCommentsKey
+            var n = 0
+            while (rk != null && n++ < 10) {
+                val g = service.commentsService.getCommentsObserve(rk).blockingFirst()
+                g.comments.orEmpty().forEach { println("     - ${it.authorName} (${it.publishedDate}): ${it.message}") }
+                rk = g.nextCommentsKey?.takeIf { it != rk && g.comments.orEmpty().isNotEmpty() }
+            }
+            true
+        }
         "history" -> service.contentService.historyObserve.blockingFirst().mediaItems.orEmpty().take(12)
             .forEach { println("   [${it.videoId}] ${it.title}  (${it.durationMs / 1000}s)") }.let { true }
         "pair" -> {
@@ -362,9 +448,12 @@ private fun rawNext(service: com.liskovsoft.mediaserviceinterfaces.ServiceManage
     val api = com.liskovsoft.googlecommon.common.helpers.RetrofitHelper.buildRetrofit(
         com.liskovsoft.googlecommon.common.converters.gson.GsonConverterFactory.create()).create(RawApi::class.java)
     val ph = com.liskovsoft.youtubeapi.common.helpers.PostDataHelper::class.java
-    val body = if (client == "TV") {
+    com.liskovsoft.youtubeapi.service.YouTubeSignInService.instance().checkAuth()
+    val body = if (client == "TVW") {
+        com.liskovsoft.youtubeapi.common.helpers.PostDataHelper.createQueryTV("\"videoId\":\"$videoId\"")
+    } else if (client == "TV") {
         val meta = service.mediaItemService.getMetadataObserve(videoId).blockingFirst()
-        println("   commentsKey=${meta.commentsKey?.take(40)}")
+        println("   commentsKey=${meta.commentsKey?.take(40)} count=${meta.commentsCount} newest=${meta.newestCommentsKey?.take(20)}")
         com.liskovsoft.youtubeapi.common.helpers.PostDataHelper.createQueryTV("\"continuation\":\"${meta.commentsKey}\"")
     } else if (videoId.length > 20) { // a continuation token
         com.liskovsoft.youtubeapi.common.helpers.PostDataHelper.createQueryWeb("\"continuation\":\"$videoId\"")
@@ -372,8 +461,18 @@ private fun rawNext(service: com.liskovsoft.mediaserviceinterfaces.ServiceManage
         com.liskovsoft.youtubeapi.common.helpers.PostDataHelper.createQueryWeb("\"videoId\":\"$videoId\"")
     }
     val json = com.liskovsoft.googlecommon.common.helpers.RetrofitHelper.get(api.next(body))
-    val out = java.io.File("build/rawnext-$client${if (videoId.length > 20) "-cont" else ""}.json")
+    val out = java.io.File("build/rawnext-$client-${videoId.take(11)}.json")
     out.writeText(com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(json))
     println("   saved ${out.absolutePath} (${out.length()} bytes)")
     return json != null
+}
+
+/** The sign-in header the engine sends (its helper is internal to the engine). */
+private object YouTubeSignInAuth {
+    fun header(): String? {
+        val c = Class.forName("com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper")
+        @Suppress("UNCHECKED_CAST")
+        val map = c.getMethod("getAuthHeaders").invoke(c.getField("INSTANCE").get(null)) as Map<String, String>
+        return map["Authorization"]
+    }
 }

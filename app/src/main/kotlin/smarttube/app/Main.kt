@@ -163,8 +163,11 @@ fun App() {
     val opened = remember { mutableStateListOf<Opened>() }
 
     val onOpen: (MediaItem) -> Unit = { item ->
-        when (item.type) {
-            MediaItem.TYPE_CHANNEL, MediaItem.TYPE_PLAYLIST -> opened.add(Opened(item))
+        // A Mix (YouTube's own endless playlist, id "RD...") can't be listed, only played: start it like YouTube does
+        val mix = item.playlistId?.startsWith("RD") == true && item.videoId != null
+        when {
+            mix -> Player.open(item)
+            item.type == MediaItem.TYPE_CHANNEL || item.type == MediaItem.TYPE_PLAYLIST -> opened.add(Opened(item))
             else -> if (item.videoId != null) Player.open(item)
                     else if (item.channelId != null) opened.add(Opened(item))
         }

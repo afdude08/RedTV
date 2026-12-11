@@ -118,7 +118,12 @@ fun PlayerScreen() {
                     SaveButton()
                     TextButton(onClick = { Engagement.showComments = !Engagement.showComments }) {
                         Icon(Icons.Outlined.ChatBubbleOutline, null, tint = Color.White, modifier = Modifier.padding(end = 6.dp))
-                        Text(if (Player.live) "Live chat" else "Comments", color = Color.White)
+                        Text(when {
+                            Player.live -> "Live chat"
+                            Engagement.commentsKey != null -> listOfNotNull("Comments", Engagement.commentsCount).joinToString("  ")
+                            Engagement.loaded -> "Comments off"
+                            else -> "Comments"
+                        }, color = Color.White)
                     }
                 }
             }

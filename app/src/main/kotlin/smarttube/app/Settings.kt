@@ -217,6 +217,13 @@ fun SettingsScreen() {
         Text("RedTV ${System.getProperty("jpackage.app-version") ?: ""}".trim(), fontWeight = FontWeight.SemiBold)
         Text("Built on SmartTube by Yuriy Liskov (github.com/yuliskov/SmartTube), open source under the MIT license.",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Something not working: RedTV's log as a file on the Desktop, ready to send to whoever helps
+        var report by remember { mutableStateOf<String?>(null) }
+        OutlinedButton(onClick = { report = ProblemReport.saveToDesktop() }, modifier = Modifier.padding(top = 8.dp)) {
+            Text("Save a problem report to the Desktop")
+        }
+        Text(report ?: "Something not working? This puts a file on your Desktop to send to whoever helps you with RedTV.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.padding(8.dp))
     }
 }

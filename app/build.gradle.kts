@@ -90,7 +90,7 @@ compose.desktop {
             includeAllModules = true // the engine uses java.net.http, jdk.httpserver, ...
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg) // each is built only on its own system
             packageName = "RedTV"
-            packageVersion = "0.1.24"
+            packageVersion = "0.1.29"
             description = "RedTV - YouTube without ads (built on SmartTube)"
             vendor = "RedTV"
             appResourcesRootDir.set(layout.buildDirectory.dir("bundled"))

@@ -26,6 +26,15 @@ object Engagement {
     /** Opens the video's comments (null: none, turned off, or not loaded yet). */
     var commentsKey by mutableStateOf<String?>(null)
         private set
+    /** The same comments, newest first (null: not offered). */
+    var newestCommentsKey by mutableStateOf<String?>(null)
+        private set
+    /** How many comments, as YouTube shows it ("2.4M"). */
+    var commentsCount by mutableStateOf<String?>(null)
+        private set
+    /** The video's details have come: no comments key now means its comments are turned off. */
+    var loaded by mutableStateOf(false)
+        private set
     var showComments by mutableStateOf(false)
     /** A live stream's chat (null: not live, chat turned off, or not loaded yet). */
     var liveChatKey by mutableStateOf<String?>(null)
@@ -60,6 +69,7 @@ object Engagement {
         item = media
         likeStatus = MediaItemMetadata.LIKE_STATUS_INDIFFERENT
         likeCount = null; dislikeCount = null; commentsKey = null; liveChatKey = null
+        newestCommentsKey = null; commentsCount = null; loaded = false
         channelId = media.channelId; author = media.author; subscribed = false; nextVideo = null; chapters = emptyList()
         description = null; viewCount = null; publishedDate = null
         job?.cancel()
@@ -72,6 +82,9 @@ object Engagement {
             likeCount = md.likeCount
             dislikeCount = md.dislikeCount
             commentsKey = md.commentsKey
+            newestCommentsKey = md.newestCommentsKey
+            commentsCount = md.commentsCount?.takeIf { it.isNotBlank() }
+            loaded = true
             liveChatKey = md.liveChatKey?.takeIf { it.isNotBlank() }
             channelId = md.channelId ?: channelId
             author = md.author ?: author
@@ -94,6 +107,7 @@ object Engagement {
         item = null
         job?.cancel()
         likeCount = null; dislikeCount = null; commentsKey = null; liveChatKey = null
+        newestCommentsKey = null; commentsCount = null; loaded = false
         nextVideo = null; chapters = emptyList()
         description = null; viewCount = null; publishedDate = null
     }

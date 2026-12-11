@@ -163,6 +163,14 @@ object Player {
     @Volatile private var autoCap = Int.MAX_VALUE
     // Auto's watch on playback: dropped frames since the last check, and how many bad checks in a row
     private var watchFrom = 0L
+    /** Times this video's stream ended before the video did and was opened again from there (a download that broke off). */
+    private var earlyEnds = 0
+    /** History: when this video was opened, and when its place was last reported to YouTube (0: not yet). */
+    private var openedAt = 0L
+    private var historyAt = 0L
+    private val historyWorker = Executors.newSingleThreadExecutor { r -> Thread(r, "history").apply { isDaemon = true } }
+    /** It gave up on that: play opens it again from where it stopped. */
+    private var brokeOff = false
     private var lastDrops = -1L
     private var lastDropsAt = 0L
     private var badChecks = 0
@@ -219,9 +227,13 @@ object Player {
                     stream?.let { bufferedMs = it.bufferedUntilMs }
                     logStats()
                     watchPlayback()
+                    reportHistory()
                     skipSponsor()
                 }
-                "pause" -> playing = e.value == "no" && !loading
+                "pause" -> {
+                    playing = e.value == "no" && !loading
+                    if (e.value == "yes" && !loading) reportHistory(force = true)
+                }
                 "paused-for-cache" -> if (e.value == "yes" && !loading) {
                     status = "Buffering..."
                     System.err.println("PlayerBuffering at t=$positionMs buffered=${stream?.bufferedUntilMs}")
@@ -243,7 +255,12 @@ object Player {
                 playing = mpv?.get("pause") == "no"
             }
             is Mpv.Event.EndFile -> if (!loading) when (e.reason) {
-                0 -> { playing = false; ended = true; onEnded() }
+                0 -> if (endedEarly()) Unit else {
+                    playing = false; ended = true
+                    positionMs = durationMs.takeIf { it > 0 } ?: positionMs
+                    reportHistory(force = true)
+                    onEnded()
+                }
                 4 -> { playing = false; status = "Playback error" }
             }
             is Mpv.Event.Log -> System.err.println("mpv ${e.level} ${e.prefix}: ${e.text}")
@@ -314,7 +331,10 @@ object Player {
             notice = "This video hasn't started yet"
             return
         }
+        reportHistory(force = true) // the video being left: where it was left
         val gen = ++generation
+        earlyEnds = 0; brokeOff = false
+        openedAt = System.currentTimeMillis(); historyAt = 0
         item = media
         title = media.title ?: media.videoId
         status = "Loading..."
@@ -484,6 +504,7 @@ object Player {
 
     fun togglePause() {
         if (ended) { upNext = null; seekTo(0); return }
+        if (brokeOff) { brokeOff = false; earlyEnds = 0; seekTo(positionMs); return }
         worker.execute { mpv?.command("cycle", "pause") }
     }
 
@@ -634,6 +655,47 @@ object Player {
         }
     }
 
+    /**
+     * Tells YouTube how far this video has been watched, so it's in the account's watch history (and its red "watched" bar
+     * and "continue watching" place), as SmartTube does: after 5 s of it, every 30 s while it plays, and ([force]) on pause,
+     * at its end, and on leaving it. Not for live streams, nor without a signed-in account.
+     */
+    private fun reportHistory(force: Boolean = false) {
+        val videoId = item?.videoId ?: return
+        if (live || Engine.account == null || openedAt == 0L) return
+        val now = System.currentTimeMillis()
+        if (now - openedAt < 5_000) return // opened by mistake, or skipped straight away: not watched
+        if (!force && now - historyAt < 30_000) return
+        historyAt = now
+        val sec = positionMs / 1000f
+        historyWorker.execute {
+            runCatching { runBlocking { Engine.service() }.mediaItemService.updateHistoryPosition(videoId, sec) }
+                .onSuccess { System.err.println("History: $videoId watched to ${sec.toInt()}s") }
+                .onFailure { System.err.println("History: couldn't report $videoId at ${sec.toInt()}s: $it") }
+        }
+    }
+
+    /**
+     * The stream ran out before the video's end: the download of its picture or sound broke off (the connection dropped, or
+     * YouTube stopped answering), and mpv took the end of what came as the end of the video, so the sound stopped and
+     * then the picture. Open it again from here, up to 3 times; true when it does.
+     */
+    private fun endedEarly(): Boolean {
+        if (live || stream == null || durationMs <= 0 || positionMs >= durationMs - 5_000) return false
+        System.err.println("Player: stream ended at ${positionMs / 1000}s of ${durationMs / 1000}s " +
+            "(downloaded to ${stream?.bufferedUntilMs?.div(1000)}s, error: ${stream?.error}); " +
+            if (earlyEnds < 3) "opening it again from there" else "giving up")
+        if (earlyEnds >= 3) {
+            playing = false
+            brokeOff = true
+            status = "The video stopped downloading at ${formatDuration(positionMs)}. Press play to try again."
+            return true
+        }
+        earlyEnds++
+        seekTo(positionMs)
+        return true
+    }
+
     /** This video played to its end: stop (sleep timer), or count down to the next one. */
     private fun onEnded() {
         if (sleepAtEnd) {
@@ -652,6 +714,7 @@ object Player {
     fun cancelUpNext() { upNext = null }
 
     fun close() {
+        reportHistory(force = true)
         generation++
         upNext = null
         segments = emptyList(); sponsorMarks = emptyList()

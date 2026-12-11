@@ -148,6 +148,10 @@ class SabrTrackLoader(
                     bufferedUntilMs = stream.getSegmentStartTimeMs(itag)
                 }
                 Log.d(TAG, "$name: +$got bytes, buffered to ${bufferedUntilMs / 1000}s of ${manifest.durationMs / 1000}s")
+                // -Dsmarttube.testBreakAtMs=<ms>: break both downloads off there, once (to test recovering from it)
+                TEST_BREAK_AT_MS?.let { at ->
+                    if (!isInit && bufferedUntilMs >= at && testBroken.add(name)) throw IOException("test: download broken off at ${at / 1000}s")
+                }
 
                 if (!isInit && manifest.durationMs > 0 && bufferedUntilMs >= manifest.durationMs - 500) break
                 if (got == 0L && isInit) {
@@ -175,6 +179,8 @@ class SabrTrackLoader(
 
     companion object {
         private const val TAG = "SabrTrackLoader"
+        private val TEST_BREAK_AT_MS = System.getProperty("smarttube.testBreakAtMs")?.toLongOrNull()
+        private val testBroken = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val HEADERS = mapOf("Content-Type" to "application/x-protobuf", "Accept" to "application/vnd.yt-ump")
