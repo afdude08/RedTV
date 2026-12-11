@@ -69,4 +69,6 @@ jobs:
           name: ${{ steps.dmg.outputs.name }}
           path: app/build/dmg/*.dmg
           compression-level: 0 # a .dmg is compressed already
+          # Kept a week: each .dmg is ~200 MB and the free plan includes 0.5 GB of Actions storage
+          retention-days: 7
           if-no-files-found: error
