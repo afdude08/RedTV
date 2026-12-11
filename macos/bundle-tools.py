@@ -75,6 +75,18 @@ def resolve(name, origin, brew):
     return os.path.realpath(name)
 
 
+def min_macos(path):
+    """The oldest macOS this binary runs on (LC_BUILD_VERSION's minos, or LC_VERSION_MIN_MACOSX's version)."""
+    lines = run("otool", "-l", path).splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() in ("cmd LC_BUILD_VERSION", "cmd LC_VERSION_MIN_MACOSX"):
+            for follow in lines[i + 1:i + 6]:
+                parts = follow.split()
+                if len(parts) == 2 and parts[0] in ("minos", "version"):
+                    return tuple(int(x) for x in parts[1].split("."))
+    return (0,)
+
+
 def copy(src, dest, mode):
     shutil.copyfile(src, dest)
     os.chmod(dest, mode)
@@ -125,6 +137,12 @@ def main():
     bad = [f"{path}: {name}" for path in edits for name in linked(path) if not name.startswith(SYSTEM + ("@rpath/",))]
     if bad:
         raise SystemExit("still linked outside the bundle:\n" + "\n".join(bad))
+    # The app can't run on an older macOS than its oldest-supporting library allows: the build reads this
+    oldest = max(min_macos(p) for p in edits)
+    minimum = ".".join(str(x) for x in (oldest + (0,))[:2])
+    with open(os.path.join(out, "minimum-macos.txt"), "w") as f:
+        f.write(minimum + "\n")
+    print(f"needs macOS {minimum} or newer")
     size = sum(os.path.getsize(p) for p in edits) / 1e6
     print(f"{out}: libmpv.2.dylib, ffmpeg and {len(copied)} libraries, {size:.0f} MB")
     # Both start from this folder

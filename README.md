@@ -52,7 +52,7 @@ Log level: `set JAVA_OPTS=-Dsmarttube.log=d` (v/d/i/w/e).
 
 ## macOS (Apple Silicon)
 
-Built by GitHub Actions (`.github/workflows/macos.yml`, on a `macos-14` runner): run it from the Actions tab, or push a
+Built by GitHub Actions (`.github/workflows/macos.yml`, on a `macos-15` runner, Apple Silicon): run it from the Actions tab, or push a
 tag named `mac-*` (from any branch). The run's artifact is `RedTV-<version>-arm64.dmg`. What differs from Windows:
 
 | | Windows | macOS |
@@ -66,7 +66,8 @@ tag named `mac-*` (from any branch). The run's artifact is `RedTV-<version>-arm6
 | New-video alerts | tray notice (click plays it) | Notification Center (no click action) |
 | Not on macOS | | Chrome links add-on, voice-typing button (macOS Dictation works in the search box) |
 
-Needs macOS 14 or newer (the Homebrew libraries are built for it). It's signed ad hoc, not with an Apple Developer ID,
+Needs the macOS version the runner's Homebrew libraries are built for (macos-15 runner: macOS 15 Sequoia or newer;
+the build reads it from the libraries and writes it into the app). It's signed ad hoc, not with an Apple Developer ID,
 so the first time macOS refuses to open it: System Settings > Privacy & Security > "Open Anyway". If macOS still
 blocks a part of it, `xattr -dr com.apple.quarantine /Applications/RedTV.app` in Terminal clears the download mark.
 

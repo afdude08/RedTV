@@ -111,8 +111,9 @@ compose.desktop {
                 appCategory = "public.app-category.entertainment"
                 // macOS wants the first number above 0: 0.1.24 on Windows is 1.1.24 here
                 packageVersion = "1." + this@nativeDistributions.packageVersion!!.substringAfter('.')
-                // The bundled mpv and ffmpeg are Homebrew builds made on macOS 14 (Sonoma)
-                minimumSystemVersion = "14.0"
+                // The bundled mpv and ffmpeg are Homebrew builds for the build machine's macOS: as old as they allow
+                minimumSystemVersion = ((findProperty("macTools") as String?)?.let { file(it) } ?: rootProject.file("mpv-macos"))
+                    .resolve("minimum-macos.txt").takeIf { it.isFile }?.readText()?.trim() ?: "14.0"
                 // The icon (.icns) is made from smarttube.png by the macOS workflow: -PmacIcon=<file>
                 (findProperty("macIcon") as String?)?.let { iconFile.set(file(it)) }
             }
